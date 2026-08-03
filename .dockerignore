@@ -5,3 +5,8 @@ dist
 .vscode
 .DS_Store
 README.md
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
