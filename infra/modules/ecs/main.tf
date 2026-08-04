@@ -4,13 +4,14 @@ resource "aws_ecs_cluster" "main" {
   tags = {
     Name = "it-tools-ecs-cluster"
   }
-
 }
+
 resource "aws_iam_role" "ecs_task_execution" {
   name = "it-tools-ecs-task-execution-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
+
     Statement = [
       {
         Effect = "Allow"
@@ -30,9 +31,39 @@ resource "aws_iam_role" "ecs_task_execution" {
 }
 
 resource "aws_iam_role_policy_attachment" "ecs_task_execution" {
-  role = aws_iam_role.ecs_task_execution.name
-
+  role       = aws_iam_role.ecs_task_execution.name
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+resource "aws_security_group" "ecs_frontend" {
+  name        = "it-tools-ecs-frontend-sg"
+  description = "Allow traffic to ECS frontend container"
+
+  vpc_id = var.vpc_id
+
+  ingress {
+    description = "Allow HTTP traffic to NGINX"
+
+    from_port = var.container_port
+    to_port   = var.container_port
+    protocol  = "tcp"
+
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  egress {
+    description = "Allow outbound traffic"
+
+    from_port = 0
+    to_port   = 0
+    protocol  = "-1"
+
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = {
+    Name = "it-tools-ecs-frontend-sg"
+  }
 }
 
 resource "aws_ecs_task_definition" "frontend" {
@@ -66,5 +97,31 @@ resource "aws_ecs_task_definition" "frontend" {
 
   tags = {
     Name = "it-tools-frontend-task"
+  }
+}
+
+resource "aws_ecs_service" "frontend" {
+  name = "it-tools-frontend-service"
+
+  cluster = aws_ecs_cluster.main.id
+
+  task_definition = aws_ecs_task_definition.frontend.arn
+
+  desired_count = 1
+
+  launch_type = "FARGATE"
+
+  network_configuration {
+    subnets = var.subnet_ids
+
+    security_groups = [
+      aws_security_group.ecs_frontend.id
+    ]
+
+    assign_public_ip = true
+  }
+
+  tags = {
+    Name = "it-tools-frontend-service"
   }
 }
