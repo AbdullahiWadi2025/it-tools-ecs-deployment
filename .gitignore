@@ -1,0 +1,20 @@
+# Terraform
+**/.terraform/
+**/*.tfstate
+**/*.tfstate.*
+
+# Docker
+.docker/
+
+# Environment files
+.env
+
+# Node
+node_modules/
+dist/
+
+# Editor
+.vscode/
+
+# OS
+.DS_Store
