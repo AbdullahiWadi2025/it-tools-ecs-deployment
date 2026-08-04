@@ -5,3 +5,7 @@ output "cluster_id" {
 output "cluster_name" {
   value = aws_ecs_cluster.main.name
 }
+
+output "execution_role_arn" {
+  value = aws_iam_role.ecs_task_execution.arn
+}
