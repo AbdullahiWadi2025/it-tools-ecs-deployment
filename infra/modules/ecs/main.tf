@@ -37,18 +37,20 @@ resource "aws_iam_role_policy_attachment" "ecs_task_execution" {
 
 resource "aws_security_group" "ecs_frontend" {
   name        = "it-tools-ecs-frontend-sg"
-  description = "Allow traffic to ECS frontend container"
+  description = "Allow traffic from ALB to ECS frontend container"
 
   vpc_id = var.vpc_id
 
   ingress {
-    description = "Allow HTTP traffic to NGINX"
+    description = "Allow traffic from ALB"
 
     from_port = var.container_port
     to_port   = var.container_port
     protocol  = "tcp"
 
-    cidr_blocks = ["0.0.0.0/0"]
+    security_groups = [
+      var.alb_security_group_id
+    ]
   }
 
   egress {
@@ -65,7 +67,6 @@ resource "aws_security_group" "ecs_frontend" {
     Name = "it-tools-ecs-frontend-sg"
   }
 }
-
 resource "aws_ecs_task_definition" "frontend" {
   family = "it-tools-frontend-task"
 
@@ -119,6 +120,14 @@ resource "aws_ecs_service" "frontend" {
     ]
 
     assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = var.target_group_arn
+
+    container_name = "it-tools-frontend"
+
+    container_port = var.container_port
   }
 
   tags = {

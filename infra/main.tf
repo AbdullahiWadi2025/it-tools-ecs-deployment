@@ -6,6 +6,16 @@ module "ecr" {
   source = "./modules/ecr"
 }
 
+module "alb" {
+  source = "./modules/alb"
+
+  vpc_id = module.vpc.vpc_id
+
+  subnet_ids = module.vpc.public_subnet_ids
+
+  container_port = var.container_port
+}
+
 module "ecs" {
   source = "./modules/ecs"
 
@@ -16,4 +26,8 @@ module "ecs" {
   container_image = "${module.ecr.repository_url}:latest"
 
   container_port = var.container_port
+
+  target_group_arn = module.alb.target_group_arn
+
+  alb_security_group_id = module.alb.alb_security_group_id
 }
