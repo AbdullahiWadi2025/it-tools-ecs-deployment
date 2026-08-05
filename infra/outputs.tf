@@ -39,3 +39,9 @@ output "acm_domain_validation_options" {
 
   value = module.acm.domain_validation_options
 }
+
+output "alb_arn" {
+  description = "Application Load Balancer ARN"
+
+  value = module.alb.alb_arn
+}

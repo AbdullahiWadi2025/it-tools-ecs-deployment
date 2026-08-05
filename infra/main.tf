@@ -14,6 +14,8 @@ module "alb" {
   subnet_ids = module.vpc.public_subnet_ids
 
   container_port = var.container_port
+
+  certificate_arn = module.acm.certificate_arn
 }
 
 module "ecs" {

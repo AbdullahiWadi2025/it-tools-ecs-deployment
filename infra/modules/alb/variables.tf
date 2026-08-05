@@ -13,3 +13,9 @@ variable "container_port" {
   type        = number
   default     = 8080
 }
+
+variable "certificate_arn" {
+  description = "ACM certificate ARN"
+
+  type = string
+}
