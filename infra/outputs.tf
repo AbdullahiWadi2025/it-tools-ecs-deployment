@@ -27,3 +27,15 @@ output "target_group_arn" {
   description = "ARN of the ALB target group"
   value       = module.alb.target_group_arn
 }
+
+output "acm_certificate_arn" {
+  description = "ACM certificate ARN"
+
+  value = module.acm.certificate_arn
+}
+
+output "acm_domain_validation_options" {
+  description = "ACM DNS validation records"
+
+  value = module.acm.domain_validation_options
+}

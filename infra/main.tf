@@ -31,3 +31,9 @@ module "ecs" {
 
   alb_security_group_id = module.alb.alb_security_group_id
 }
+
+module "acm" {
+  source = "./modules/acm"
+
+  domain_name = "tm.awstutorpro.com"
+}
