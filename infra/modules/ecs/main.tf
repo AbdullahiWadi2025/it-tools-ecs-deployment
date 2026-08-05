@@ -6,6 +6,16 @@ resource "aws_ecs_cluster" "main" {
   }
 }
 
+resource "aws_cloudwatch_log_group" "ecs" {
+  name = "/ecs/it-tools-frontend"
+
+  retention_in_days = 7
+
+  tags = {
+    Name = "it-tools-frontend-logs"
+  }
+}
+
 resource "aws_iam_role" "ecs_task_execution" {
   name = "it-tools-ecs-task-execution-role"
 
@@ -93,6 +103,16 @@ resource "aws_ecs_task_definition" "frontend" {
           protocol      = "tcp"
         }
       ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.ecs.name
+          awslogs-region        = "us-west-1"
+          awslogs-stream-prefix = "ecs"
+        }
+      }
     }
   ])
 
