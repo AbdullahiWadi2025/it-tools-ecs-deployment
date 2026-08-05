@@ -118,7 +118,7 @@ resource "aws_ecs_service" "frontend" {
       aws_security_group.ecs_frontend.id
     ]
 
-    assign_public_ip = true
+    assign_public_ip = false
   }
 
   tags = {
