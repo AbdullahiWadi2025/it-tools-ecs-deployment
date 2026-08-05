@@ -17,3 +17,13 @@ output "ecs_cluster_name" {
 output "ecs_task_definition_arn" {
   value = module.ecs.task_definition_arn
 }
+
+output "alb_dns_name" {
+  description = "DNS name of the Application Load Balancer"
+  value       = module.alb.alb_dns_name
+}
+
+output "target_group_arn" {
+  description = "ARN of the ALB target group"
+  value       = module.alb.target_group_arn
+}
