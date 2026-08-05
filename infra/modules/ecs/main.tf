@@ -37,7 +37,7 @@ resource "aws_iam_role_policy_attachment" "ecs_task_execution" {
 
 resource "aws_security_group" "ecs_frontend" {
   name        = "it-tools-ecs-frontend-sg"
-  description = "Allow traffic from ALB to ECS frontend container"
+  description = "Allow traffic to ECS frontend container"
 
   vpc_id = var.vpc_id
 
