@@ -21,7 +21,7 @@ module "ecs" {
 
   vpc_id = module.vpc.vpc_id
 
-  subnet_ids = module.vpc.public_subnet_ids
+  subnet_ids = module.vpc.private_subnet_ids
 
   container_image = "${module.ecr.repository_url}:latest"
 
