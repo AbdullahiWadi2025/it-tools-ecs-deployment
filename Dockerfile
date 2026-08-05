@@ -5,7 +5,7 @@ WORKDIR /app
 
 COPY app/package.json app/pnpm-lock.yaml ./
 
-RUN npm install -g pnpm
+RUN npm install -g pnpm@9.11.0
 
 RUN pnpm install --frozen-lockfile
 
