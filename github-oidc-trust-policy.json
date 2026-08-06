@@ -12,7 +12,7 @@
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com"
         },
         "StringLike": {
-          "token.actions.githubusercontent.com:sub": "repo:AbdullahiWadi2025/it-tools-ecs-deployment:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub": "repo:AbdullahiWadi2025/it-tools-ecs-deployment:*"
         }
       }
     }
