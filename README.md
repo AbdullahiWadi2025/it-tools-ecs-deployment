@@ -24,6 +24,25 @@ Terraform stores its remote state inside Amazon S3 using native S3 state locking
 
 ---
 
+1. What is this application?
+
+IT Tools is a frontend web application that provides a collection of useful utilities for developers and IT professionals. It includes tools such as generators, converters, encoders, decoders, and other utilities that can be accessed through a web browser. I chose this application because it is lightweight and easy to containerize. This allowed me to focus on deploying the application to AWS and learning cloud infrastructure instead of developing an application from scratch.
+
+2. Why did you choose this application?
+
+I chose IT Tools because it is simple enough to deploy while still being a realistic application. It allowed me to learn Docker, Amazon ECS Fargate, Terraform, and GitHub Actions without spending time building the application itself. My goal was to understand the deployment process, networking, and Infrastructure as Code. This project gave me hands-on experience with the AWS services that are commonly used in real deployments.
+
+3. Why did you host it on ECS instead of a VM, Vercel, or Netlify?
+
+I wanted to learn how containerized applications are deployed on AWS. Amazon ECS Fargate let me focus on managing containers without maintaining virtual machines. It also integrates well with Amazon ECR, Application Load Balancers, CloudWatch, and Terraform, which were all technologies I wanted to learn. While Vercel or Netlify would have been easier, they would not have provided the same hands-on experience with AWS infrastructure.
+
+4. How many users are there or how many are you expecting?
+
+This project was built for learning and demonstrating cloud deployment, so it doesn't have production users today. With the current configuration of a single ECS Fargate task, I would expect it to comfortably handle around 20–50 concurrent users, depending on the type of requests and available resources. If more capacity were needed, I could increase the task size or add additional ECS tasks behind the Application Load Balancer. This architecture was designed to make scaling straightforward as demand grows.
+
+
+---
+
 # HTTPS
 
 The application is publicly available over HTTPS using AWS Certificate Manager (ACM) and an Application Load Balancer.
