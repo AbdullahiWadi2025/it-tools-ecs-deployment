@@ -1,7 +1,15 @@
-# build-push.yml
 name: Build and Push Docker Image
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "Dockerfile"
+      - "nginx.conf"
+      - ".github/workflows/build-push.yml"
+
   workflow_dispatch:
 
 permissions:
