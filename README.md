@@ -2,7 +2,7 @@
 
 This project deploys a containerized frontend application on AWS using Terraform, Docker, Amazon ECS Fargate, and GitHub Actions.
 
-The infrastructure is created with Terraform modules. The application runs on Amazon ECS Fargate behind an Application Load Balancer. HTTPS is enabled using AWS Certificate Manager. Docker images are stored in Amazon ECR, and GitHub Actions automates both infrastructure deployment and application deployment using OpenID Connect (OIDC).
+The infrastructure is created with reusable Terraform modules. The application runs on Amazon ECS Fargate behind an Application Load Balancer. Docker images are stored in Amazon ECR, and GitHub Actions automates the infrastructure deployment and application deployment using OpenID Connect (OIDC). HTTPS is provided through AWS Certificate Manager, and Amazon CloudWatch collects application logs from the ECS tasks.
 
 ---
 
