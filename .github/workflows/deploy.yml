@@ -1,0 +1,42 @@
+name: Deploy to ECS
+
+on:
+  push:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy New Image to ECS
+        run: |
+          aws ecs update-service \
+            --cluster it-tools-cluster \
+            --service it-tools-frontend-service \
+            --force-new-deployment \
+            --region ${{ vars.AWS_REGION }}
+
+      - name: Wait for ECS Service
+        run: |
+          aws ecs wait services-stable \
+            --cluster it-tools-cluster \
+            --services it-tools-frontend-service \
+            --region ${{ vars.AWS_REGION }}
+
+      - name: Check Application Health
+        run: |
+          curl --fail https://tm.awstutorpro.com/health
