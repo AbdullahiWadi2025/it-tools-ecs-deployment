@@ -9,7 +9,7 @@ The infrastructure is created with reusable Terraform modules. The application r
 # Architecture Diagram
 
 <p align="center">
-  <img src="docs/architecture-diagram.png" alt="AWS Architecture Diagram" width="100%">
+  <img src="docs/architecture-diagram..png" alt="AWS Architecture Diagram" width="100%">
 </p>
 
 The architecture consists of a custom Amazon VPC in the **us-west-1** region with public and private subnets across two Availability Zones.
