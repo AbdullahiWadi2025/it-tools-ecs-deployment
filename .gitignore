@@ -2,12 +2,20 @@
 **/.terraform/
 **/*.tfstate
 **/*.tfstate.*
+tfplan
+*.tfplan
+*.tfvars
+!*.tfvars.example
+override.tf
 
 # Docker
 .docker/
 
-# Environment files
+# Environment files and keys
 .env
+.env.*
+*.pem
+*.key
 
 # Node
 node_modules/

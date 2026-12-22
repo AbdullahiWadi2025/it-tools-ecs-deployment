@@ -2,14 +2,26 @@ name: Terraform Destroy
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DESTROY to confirm permanent infrastructure teardown"
+        type: string
+        required: true
 
 permissions:
   id-token: write
   contents: read
 
+concurrency:
+  group: terraform-infra
+  cancel-in-progress: false
+
 jobs:
   destroy:
+    if: github.ref == 'refs/heads/main' && github.event.inputs.confirm == 'DESTROY'
+    environment: destroy
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     defaults:
       run:
@@ -17,19 +29,29 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v5
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: "1.11.4"
 
+      # infra/provider.tf uses a partial `backend "s3" {}` block.
+      # Pass -backend-config=backend.hcl (see infra/backend.hcl.example) or
+      # configure TF_CLI_ARGS_init before running against live AWS state.
       - name: Terraform Init
         run: terraform init
 
-      - name: Terraform Destroy
-        run: terraform destroy -auto-approve
+      - name: Terraform Destroy Plan
+        run: terraform plan -destroy -out=tfdestroy
+
+      - name: Terraform Apply Destroy Plan
+        run: terraform apply -auto-approve tfdestroy

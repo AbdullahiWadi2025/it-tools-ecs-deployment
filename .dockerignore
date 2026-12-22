@@ -1,0 +1,15 @@
+.git
+infra
+docs
+.github
+*.md
+app/node_modules
+app/dist
+app/.github
+app/Dockerfile
+app/nginx.conf
+.env*
+*.tfstate*
+*.tfplan
+*.pem
+*.key
