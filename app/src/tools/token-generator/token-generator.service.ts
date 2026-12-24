@@ -1,21 +1,4 @@
-function getSecureRandomInt(max: number): number {
-  if (max <= 1) {
-    return 0;
-  }
-
-  // Rejection sampling over Uint32 range eliminates modulo bias.
-  const uint32Range = 0x100000000;
-  const limit = uint32Range - (uint32Range % max);
-  const buffer = new Uint32Array(1);
-  let value: number;
-
-  do {
-    globalThis.crypto.getRandomValues(buffer);
-    value = buffer[0];
-  } while (value >= limit);
-
-  return value % max;
-}
+import { shuffleString } from '@/utils/random';
 
 export function createToken({
   withUppercase = true,
@@ -33,15 +16,11 @@ export function createToken({
   alphabet?: string
 }) {
   const allAlphabet = alphabet ?? [
-    withUppercase ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' : '',
-    withLowercase ? 'abcdefghijklmnopqrstuvwxyz' : '',
+    withUppercase ? 'ABCDEFGHIJKLMOPQRSTUVWXYZ' : '',
+    withLowercase ? 'abcdefghijklmopqrstuvwxyz' : '',
     withNumbers ? '0123456789' : '',
-    withSymbols ? '.,;:!?/-"\'#{([|\\@)]=}*+' : '',
+    withSymbols ? '.,;:!?./-"\'#{([-|\\@)]=}*+' : '',
   ].join('');
 
-  if (allAlphabet.length === 0 || length <= 0) {
-    return '';
-  }
-
-  return Array.from({ length }, () => allAlphabet[getSecureRandomInt(allAlphabet.length)]).join('');
+  return shuffleString(allAlphabet.repeat(length)).substring(0, length);
 }

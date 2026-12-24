@@ -56,7 +56,7 @@ export default defineConfig({
   ...(useWebServer
     && {
       webServer: {
-        command: 'pnpm run preview',
+        command: 'npm run preview',
         url: 'http://localhost:5050',
         reuseExistingServer: !isCI,
       },

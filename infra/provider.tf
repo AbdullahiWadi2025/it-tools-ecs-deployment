@@ -1,6 +1,4 @@
 terraform {
-  required_version = ">= 1.10.0"
-
   required_providers {
     aws = {
       source  = "hashicorp/aws"
@@ -8,22 +6,14 @@ terraform {
     }
   }
 
-  # Partial backend config — supply values via:
-  #   terraform init -backend-config=backend.hcl
-  # See infra/backend.hcl.example
-  backend "s3" {}
+  backend "s3" {
+    bucket       = "abdullahi-it-tools-terraform-state"
+    key          = "it-tools/terraform.tfstate"
+    region       = "us-west-1"
+    use_lockfile = true
+  }
 }
 
 provider "aws" {
   region = var.aws_region
-
-  default_tags {
-    tags = {
-      Project     = var.project
-      Environment = var.environment
-      Owner       = var.owner
-      ManagedBy   = "terraform"
-      CostCenter  = var.cost_center
-    }
-  }
 }

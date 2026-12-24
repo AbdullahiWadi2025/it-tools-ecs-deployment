@@ -1,13 +1,6 @@
 name: Terraform Deploy
 
 on:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - "infra/**"
-      - ".github/workflows/terraform.yml"
-
   push:
     branches:
       - main
@@ -16,37 +9,14 @@ on:
       - ".github/workflows/terraform.yml"
 
   workflow_dispatch:
-    inputs:
-      environment:
-        description: "Target Terraform environment"
-        type: choice
-        options:
-          - dev
-          - prod
-        default: dev
-        required: true
-      tfvars_file:
-        description: "Optional path relative to infra/ (defaults to envs/<environment>.tfvars, or secrets.TFVARS_B64 if absent)"
-        type: string
-        required: false
-      bootstrap_ecr_only:
-        description: "First-time setup: target only module.ecr before pushing the initial immutable image"
-        type: boolean
-        default: false
-        required: false
 
 permissions:
+  id-token: write
   contents: read
 
-concurrency:
-  group: terraform-infra-${{ inputs.environment || 'dev' }}
-  cancel-in-progress: false
-
 jobs:
-  validate:
-    name: Format & Validate (No Credentials)
+  terraform:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
 
     defaults:
       run:
@@ -54,238 +24,29 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@v5
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v5
         with:
-          persist-credentials: false
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
-        with:
-          terraform_version: "1.11.4"
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        run: terraform init
 
       - name: Terraform Format Check
-        run: terraform fmt -check -recursive
-
-      - name: Terraform Init (No Backend)
-        run: terraform init -backend=false -lockfile=readonly
+        run: terraform fmt -check
 
       - name: Terraform Validate
         run: terraform validate
 
-  plan:
-    name: Terraform Plan
-    needs: validate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    permissions:
-      id-token: write
-      contents: read
-
-    defaults:
-      run:
-        working-directory: infra
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_TF_PLAN_ARN || vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
-        with:
-          terraform_version: "1.11.4"
-          terraform_wrapper: false
-
-      - name: Validate Backend & Environment Config and Init
-        env:
-          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          PROJECT_PREFIX: ${{ vars.TF_STATE_KEY_PREFIX }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          TARGET_ENV: dev
-          TFVARS_B64: ${{ secrets.TFVARS_B64 }}
-        run: |
-          set -euo pipefail
-          test -n "${TF_STATE_BUCKET}" || { echo "ERROR: Variable TF_STATE_BUCKET is required." >&2; exit 1; }
-          test -n "${AWS_REGION}" || { echo "ERROR: Variable AWS_REGION is required." >&2; exit 1; }
-
-          KEY_PREFIX="${PROJECT_PREFIX:-it-tools}"
-          KEY_PREFIX="${KEY_PREFIX%/}"
-          TFVARS_FILE="envs/${TARGET_ENV}.tfvars"
-
-          if [ ! -f "${TFVARS_FILE}" ]; then
-            if [ -n "${TFVARS_B64}" ]; then
-              umask 077
-              printf '%s' "${TFVARS_B64}" | base64 --decode > /tmp/ci-env.tfvars
-              TFVARS_FILE="/tmp/ci-env.tfvars"
-            else
-              echo "ERROR: Missing 'infra/${TFVARS_FILE}' and secret 'TFVARS_B64' is unset." >&2
-              exit 1
-            fi
-          fi
-
-          echo "TFVARS_FILE=${TFVARS_FILE}" >> "${GITHUB_ENV}"
-          terraform init -lockfile=readonly -reconfigure \
-            -backend-config="bucket=${TF_STATE_BUCKET}" \
-            -backend-config="key=${KEY_PREFIX}/${TARGET_ENV}/terraform.tfstate" \
-            -backend-config="region=${AWS_REGION}" \
-            -backend-config="encrypt=true" \
-            -backend-config="use_lockfile=true"
-
       - name: Terraform Plan
-        run: |
-          set -euo pipefail
-          terraform plan -lock=false -var-file="${TFVARS_FILE}" -out=tfplan
-          {
-            echo "## Terraform Plan Summary (${TARGET_ENV})"
-            echo '```text'
-            terraform show -json tfplan | jq -r '
-              (.resource_changes // [])
-              | map(select(.change.actions != ["no-op"]))
-              | if length == 0 then "No resource changes."
-                else "Changed resources (" + (length | tostring) + "):\n" +
-                  (map("  - " + (.change.actions | join(",")) + ": " + .address) | join("\n"))
-                end
-            '
-            echo '```'
-          } >> "${GITHUB_STEP_SUMMARY}"
-
-      - name: Upload Plan Artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: tfplan-dev-${{ github.sha }}
-          path: infra/tfplan
-          retention-days: 1
-
-      - name: Cleanup Temporary Client Variable File
-        if: always()
-        run: rm -f /tmp/ci-env.tfvars
-
-  apply:
-    name: Terraform Apply (${{ inputs.environment || 'dev' }})
-    needs: validate
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: ${{ inputs.environment == 'prod' && 'production' || 'dev' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    permissions:
-      id-token: write
-      contents: read
-
-    defaults:
-      run:
-        working-directory: infra
-
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_TF_APPLY_ARN || vars.AWS_ROLE_ARN }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
-        with:
-          terraform_version: "1.11.4"
-          terraform_wrapper: false
-
-      - name: Validate Backend & Environment Config and Init
-        env:
-          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-          PROJECT_PREFIX: ${{ vars.TF_STATE_KEY_PREFIX }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          TARGET_ENV: ${{ inputs.environment || 'dev' }}
-          INPUT_TFVARS_FILE: ${{ inputs.tfvars_file }}
-          TFVARS_B64: ${{ secrets.TFVARS_B64 }}
-        run: |
-          set -euo pipefail
-          test -n "${TF_STATE_BUCKET}" || { echo "ERROR: Variable TF_STATE_BUCKET is required." >&2; exit 1; }
-          test -n "${AWS_REGION}" || { echo "ERROR: Variable AWS_REGION is required." >&2; exit 1; }
-
-          KEY_PREFIX="${PROJECT_PREFIX:-it-tools}"
-          KEY_PREFIX="${KEY_PREFIX%/}"
-
-          if [ -n "${INPUT_TFVARS_FILE}" ]; then
-            if ! [[ "${INPUT_TFVARS_FILE}" =~ ^envs/[A-Za-z0-9._-]+\.tfvars$ ]] || [[ "${INPUT_TFVARS_FILE}" == *".."* ]]; then
-              echo "ERROR: Invalid tfvars_file '${INPUT_TFVARS_FILE}'." >&2
-              exit 1
-            fi
-            if [ ! -f "${INPUT_TFVARS_FILE}" ]; then
-              echo "ERROR: Explicitly specified tfvars_file 'infra/${INPUT_TFVARS_FILE}' does not exist." >&2
-              exit 1
-            fi
-            TFVARS_FILE="${INPUT_TFVARS_FILE}"
-          else
-            TFVARS_FILE="envs/${TARGET_ENV}.tfvars"
-            if [ ! -f "${TFVARS_FILE}" ]; then
-              if [ -n "${TFVARS_B64}" ]; then
-                umask 077
-                printf '%s' "${TFVARS_B64}" | base64 --decode > /tmp/ci-env.tfvars
-                TFVARS_FILE="/tmp/ci-env.tfvars"
-              else
-                echo "ERROR: Missing 'infra/${TFVARS_FILE}' and secret 'TFVARS_B64' is unset." >&2
-                exit 1
-              fi
-            fi
-          fi
-
-          echo "TFVARS_FILE=${TFVARS_FILE}" >> "${GITHUB_ENV}"
-          terraform init -lockfile=readonly -reconfigure \
-            -backend-config="bucket=${TF_STATE_BUCKET}" \
-            -backend-config="key=${KEY_PREFIX}/${TARGET_ENV}/terraform.tfstate" \
-            -backend-config="region=${AWS_REGION}" \
-            -backend-config="encrypt=true" \
-            -backend-config="use_lockfile=true"
-
-      - name: Terraform Plan
-        env:
-          TARGET_ENV: ${{ inputs.environment || 'dev' }}
-          BOOTSTRAP_ECR_ONLY: ${{ inputs.bootstrap_ecr_only }}
-        run: |
-          set -euo pipefail
-          TARGET_ARGS=()
-          if [ "${BOOTSTRAP_ECR_ONLY}" = "true" ]; then
-            TARGET_ARGS+=("-target=module.ecr")
-          fi
-          terraform plan "${TARGET_ARGS[@]}" -var-file="${TFVARS_FILE}" -out=tfplan
-          {
-            echo "## Terraform Apply Plan Summary (${TARGET_ENV} / bootstrap_ecr_only=${BOOTSTRAP_ECR_ONLY})"
-            echo '```text'
-            terraform show -json tfplan | jq -r '
-              (.resource_changes // [])
-              | map(select(.change.actions != ["no-op"]))
-              | if length == 0 then "No resource changes."
-                else "Changed resources (" + (length | tostring) + "):\n" +
-                  (map("  - " + (.change.actions | join(",")) + ": " + .address) | join("\n"))
-                end
-            '
-            echo '```'
-          } >> "${GITHUB_STEP_SUMMARY}"
-
-      - name: Upload Plan Artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: tfplan-${{ inputs.environment || 'dev' }}-${{ github.sha }}
-          path: infra/tfplan
-          retention-days: 1
+        run: terraform plan -out=tfplan
 
       - name: Terraform Apply
+        if: github.event_name == 'workflow_dispatch'
         run: terraform apply -auto-approve tfplan
-
-      - name: Cleanup Temporary Client Variable File
-        if: always()
-        run: rm -f /tmp/ci-env.tfvars

@@ -1,4 +1,3 @@
-# Note: Upstream workflow retained for reference; GitHub Actions executes workflows in the repository root .github/workflows/ only.
 name: E2E tests
 on:
   pull_request:
@@ -24,7 +23,7 @@ jobs:
 
       - name: Get Playwright version
         id: playwright-version
-        run: echo "PLAYWRIGHT_VERSION=$(jq -r '.devDependencies["@playwright/test"]' package.json)" >> "$GITHUB_OUTPUT"
+        run: echo "PLAYWRIGHT_VERSION=$(jq -r .dependencies.playwright package.json)" >> "$GITHUB_OUTPUT"
 
       - name: Install dependencies
         run: pnpm install

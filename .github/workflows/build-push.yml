@@ -8,7 +8,6 @@ on:
       - "app/**"
       - "Dockerfile"
       - "nginx.conf"
-      - ".dockerignore"
       - ".github/workflows/build-push.yml"
 
   workflow_dispatch:
@@ -17,46 +16,31 @@ permissions:
   id-token: write
   contents: read
 
-concurrency:
-  group: build-push-${{ github.ref }}
-  cancel-in-progress: false
+env:
+  ECR_REPOSITORY: it-tools-frontend
 
 jobs:
   build-and-push:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-
-      - name: Build Docker Image (Immutable SHA Tag)
-        env:
-          IMAGE_TAG: ${{ github.sha }}
-        run: |
-          docker build -t "it-tools-frontend:${IMAGE_TAG}" .
+        uses: actions/checkout@v5
 
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        uses: aws-actions/configure-aws-credentials@v5
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ECR_PUSH_ARN || vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Login to Amazon ECR
         id: login-ecr
-        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
+        uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Tag and Push Immutable Image to ECR
-        env:
-          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'it-tools-dev-frontend' }}
-          IMAGE_TAG: ${{ github.sha }}
+      - name: Build Docker Image
         run: |
-          set -euo pipefail
-          TARGET="${REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
-          docker tag "it-tools-frontend:${IMAGE_TAG}" "${TARGET}"
-          docker push "${TARGET}"
-          echo "Pushed immutable image: ${TARGET}"
+          docker build -t ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest .
+
+      - name: Push Docker Image
+        run: |
+          docker push ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest

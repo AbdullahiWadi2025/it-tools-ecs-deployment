@@ -4,13 +4,13 @@
     {
       "Effect": "Allow",
       "Principal": {
-        "Federated": "arn:aws:iam::<AWS_ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"
+        "Federated": "arn:aws:iam::226732418423:oidc-provider/token.actions.githubusercontent.com"
       },
       "Action": "sts:AssumeRoleWithWebIdentity",
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:AbdullahiWadi2025/it-tools-ecs-deployment:ref:refs/heads/main"
+          "token.actions.githubusercontent.com:sub": "repo:AbdullahiWadi2025@193812975/it-tools-ecs-deployment@1318631065:ref:refs/heads/main"
         }
       }
     }

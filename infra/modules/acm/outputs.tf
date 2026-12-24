@@ -1,7 +1,7 @@
 output "certificate_arn" {
-  description = "Validated ACM certificate ARN"
+  description = "ACM certificate ARN"
 
-  value = aws_acm_certificate_validation.main.certificate_arn
+  value = aws_acm_certificate.main.arn
 }
 
 output "domain_validation_options" {
