@@ -3,7 +3,7 @@ aws_region  = "us-west-1"
 owner       = "platform-team"
 cost_center = "engineering"
 
-state_bucket_name           = "abdullahi-it-tools-009642155527-tfstate"
+state_bucket_name           = "replace-with-globally-unique-tfstate-bucket"
 state_key_prefix            = "it-tools/"
 enable_state_kms            = false
 enable_state_access_logging = false

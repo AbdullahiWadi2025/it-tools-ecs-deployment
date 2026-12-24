@@ -1,22 +1,22 @@
-# Live AWS Verification Checklist — Account `009642155527` (Read-Only Gate 0)
+# Live AWS Verification Checklist — Account `<AWS_ACCOUNT_ID>` (Read-Only Gate 0)
 
 > **Status:** Read-only Gate 0 discovery only. **Do NOT request, paste, or commit passwords, access keys, or MFA codes.**  
-> **Target Account:** `009642155527` (Owner: **Abdullahi Wadi**, IAM User: **`abdullahi-hassan`**).  
-> **Retired Account:** `226732418423` (and old bucket `abdullahi-it-tools-terraform-state`) — **do NOT reuse**.
+> **Target Account:** `<AWS_ACCOUNT_ID>` (Owner: **<ACCOUNT_OWNER>**, IAM User: **`<IAM_USER>`**).  
+> **Retired Account:** `<RETIRED_AWS_ACCOUNT_ID>` (and old bucket `<RETIRED_TF_STATE_BUCKET>`) — **do NOT reuse**.
 
-**Prerequisites:** AWS CLI v2 authenticated locally as `arn:aws:iam::009642155527:user/abdullahi-hassan` (NOT root), `jq`, `dig`, `curl`, Terraform `1.11.4`, and `infracost` (optional).
+**Prerequisites:** AWS CLI v2 authenticated locally as `arn:aws:iam::<AWS_ACCOUNT_ID>:user/<IAM_USER>` (NOT root), `jq`, `dig`, `curl`, Terraform `1.11.4`, and `infracost` (optional).
 
 ---
 
 ## 1. Identity, IAM Security & Region Sanity Check
 ```bash
-export TARGET_ACCOUNT="009642155527"
-export IAM_USER="abdullahi-hassan"
+export TARGET_ACCOUNT="<AWS_ACCOUNT_ID>"
+export IAM_USER="<IAM_USER>"
 export AWS_REGION="us-west-1" # Or confirm us-west-2 (~$5.50/mo lower fixed dev cost + 4 AZs)
-export NEW_STATE_BUCKET="abdullahi-it-tools-009642155527-tfstate"
+export NEW_STATE_BUCKET="<TF_STATE_BUCKET>"
 
 aws sts get-caller-identity
-# STOP if Account != 009642155527 or Arn uses :root instead of :user/abdullahi-hassan!
+# STOP if Account != <AWS_ACCOUNT_ID> or Arn uses :root instead of :user/<IAM_USER>!
 
 aws iam list-mfa-devices --user-name "$IAM_USER" --query 'MFADevices[].{EnableDate:EnableDate,SerialPresent:SerialNumber!=null}' --output table
 aws iam list-access-keys --user-name "$IAM_USER" --query 'AccessKeyMetadata[].{Status:Status,CreateDate:CreateDate}' --output table
@@ -80,7 +80,7 @@ Run once **without** `environment:` (for `ecr-push` / `tf-plan` / `ecs-deploy`) 
 ---
 
 ## 5. Stop-Gate Criteria (Halt Immediately & Escalate)
-- `aws sts get-caller-identity` returns an account other than `009642155527` or uses `:root`.
+- `aws sts get-caller-identity` returns an account other than `<AWS_ACCOUNT_ID>` or uses `:root`.
 - `AccountMFAEnabled != 1` or `AccountAccessKeysPresent != 0` on root.
 - Unexpected NAT Gateways, EIPs, ALBs, ECS clusters, or conflicting OIDC providers exist.
 - Live GitHub OIDC `sub` claim does not match `infra/bootstrap/` trust policy.
