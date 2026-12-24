@@ -73,7 +73,7 @@ All third-party actions are pinned to **full commit SHAs**, set `persist-credent
 | `.github/workflows/terraform-destroy.yml` | `workflow_dispatch` only on `main` | `AWS_ROLE_TF_DESTROY_ARN` | Requires typing `DESTROY` verbatim and `destroy` GitHub Environment. Generates `-destroy` plan + redacted summary, then applies destroy. *(Note: `enable_destroy_role = false` in current `dev` bootstrap.)* |
 
 ### Honest CI Gap Note
-Tools such as **Trivy, Checkov, TFLint, Hadolint, actionlint, and Gitleaks** were executed **locally** during engineering hardening, **not** yet wired as automated jobs inside `.github/workflows/ci.yml`. Adding them to `ci.yml` is listed as a top next improvement in [PORTFOLIO_AND_INTERVIEW_GUIDE.md](PORTFOLIO_AND_INTERVIEW_GUIDE.md).
+Tools such as **Trivy, Checkov, TFLint, Hadolint, actionlint, and Gitleaks** were executed **locally** during engineering hardening, **not** yet wired as automated jobs inside `.github/workflows/ci.yml`. Adding them to `ci.yml` is listed as a top next improvement in [SECURITY_COST_AND_RELIABILITY.md](SECURITY_COST_AND_RELIABILITY.md#4-prioritized-technical-improvements).
 
 ### GitHub OIDC Authentication & Immutable Subject Claim
 - No AWS access keys or secret access keys exist in GitHub Secrets.

@@ -119,3 +119,15 @@
 | `enable_container_insights` | `false` | `true` |
 | `log_retention_days` | `7` | `30–90+` days |
 | External uptime monitoring & backups | None | Route 53 health check / synthetic canary + S3-backed bootstrap state |
+
+---
+
+## 4. Prioritized Technical Improvements
+
+| Priority | Improvement | Technical Impact | Risk Reduced | Est. Cost Impact |
+| --- | --- | --- | --- | --- |
+| **1** | **Wire `tflint`, `checkov`, `hadolint`, `actionlint`, `gitleaks`, and `trivy` into `.github/workflows/ci.yml`** | Automated PR quality and security gates (currently run locally only) | Configuration regressions, secrets, and vulnerable images reaching ECR | `$0` (within standard Actions usage) |
+| **2** | **Remediate upstream npm & Alpine base image CVEs** (or replace the GPLv3 demo app with a minimal permissively licensed app for commercial reuse) | Clears known advisories documented in [DEPENDENCY_CVE_REPORT.md](../DEPENDENCY_CVE_REPORT.md) | Critical/High runtime and supply-chain vulnerabilities | `$0` |
+| **3** | **Add a clean-account destroy → redeploy → rollback drill & migrate `infra/bootstrap/` state off local disk** | Proves reproducible lifecycle recovery and enables multi-operator safety | State loss on local laptop and undocumented teardown drift | Saves `~$70/mo` when `dev` is paused |
+| **4** | **Tighten `tf-apply` IAM actions & add PR-level `terraform plan` visibility** | Reduces CI IAM blast radius and shows plan diffs before merging to `main` | Over-broad IAM permissions and blind infrastructure merges | `$0` |
+| **5** | **Add external synthetic uptime monitoring & optional S3 + CloudFront demo deployment** (`infra/examples/static-spa/`) | Detects end-to-end DNS/TLS outages and benchmarks static vs. container hosting | Silent DNS/TLS failures and unnecessary Fargate spend on static apps | `~$0.50–$2/mo` |

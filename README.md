@@ -97,13 +97,21 @@ flowchart LR
 - **[Infrastructure as Code & CI/CD Pipeline](docs/TERRAFORM_AND_CICD.md)** — Terraform modules, state & locking, all 5 GitHub Actions workflows, OIDC flow, real bug fixes
 - **[Security, Cost & Reliability](docs/SECURITY_COST_AND_RELIABILITY.md)** — Least-privilege IAM, container/network security, known CVEs, verified `us-west-1` monthly costs, HA gaps, ECS vs. S3+CloudFront
 - **[Operations Runbook](docs/OPERATIONS_RUNBOOK.md)** — Verified commands for health checks, logs, failed deploy triage, rollback, and safe dev teardown
-- **[Provision Global Case Study](docs/PROVISION_GLOBAL_CASE_STUDY.md)** — Client-facing case study for small-business AWS migrations
-- **[Portfolio & Interview Guide](docs/PORTFOLIO_AND_INTERVIEW_GUIDE.md)** — Resume bullets, LinkedIn posts, STAR story, 15 deep technical Q&As, honest senior critique & top 5 next improvements
+- **[Provision Global Case Study](docs/PROVISION_GLOBAL_CASE_STUDY.md)** — Client-facing overview of the architecture, implementation, verified results, and cost trade-offs
 
 ### Existing Governance, Licensing & Cost Reports
 - [AWS_COST_ESTIMATE.md](AWS_COST_ESTIMATE.md) · [DEPENDENCY_CVE_REPORT.md](DEPENDENCY_CVE_REPORT.md) · [LICENSES.md](LICENSES.md) · [LICENSING_REPORT.md](LICENSING_REPORT.md)
 - [CLIENT_STARTER_KIT_READINESS.md](CLIENT_STARTER_KIT_READINESS.md) · [COMMERCIAL_STARTER_KIT_PLAN.md](COMMERCIAL_STARTER_KIT_PLAN.md)
 - [docs/DEPLOYMENT_APPROVAL_GATES.md](docs/DEPLOYMENT_APPROVAL_GATES.md) · [docs/LIVE_AWS_VERIFICATION_CHECKLIST.md](docs/LIVE_AWS_VERIFICATION_CHECKLIST.md) · [docs/GITHUB_SETUP_AND_PUSH_GUIDE.md](docs/GITHUB_SETUP_AND_PUSH_GUIDE.md)
+
+---
+
+## Operational Considerations & Screenshots
+
+- **Live `dev` baseline:** Single Fargate task (`256` CPU / `512` MiB), single NAT Gateway (`us-west-1a`), `~$73–$77/mo` always-on. Scaling ECS `desired_count` to `0` does **not** stop NAT Gateway or ALB hourly charges.
+- **Budget alerts:** The configured `$90/mo` AWS Budget only sends email/SNS alerts — it is **not** a spending cap.
+- **Rollbacks:** Every build pushes an immutable Git SHA tag; `deploy.yml` supports rolling back via `image_tag`, and the ECS deployment circuit breaker auto-rolls back failed startups.
+- **Screenshots:** Existing PNG files under `docs/` (`architecture-diagram..png`, `health-check.png`, `https.png`, `workflow-*.png`) are preserved as **historical captures from an earlier deployment** (`health-check.png` and `https.png` show the prior domain). They are intentionally not embedded here to avoid presenting outdated screenshots as current `app.provisionglobal.org` evidence.
 
 ---
 
@@ -135,7 +143,7 @@ pnpm --dir app test:unit:run
 it-tools-ecs-deployment/
 ├── .github/workflows/          # ci, build-push, deploy, terraform, terraform-destroy
 ├── app/                        # Upstream IT Tools SPA (Vue 3 + Vite 4, GNU GPLv3)
-├── docs/                       # Architecture, CI/CD, security/cost, runbook, case study, interview kit
+├── docs/                       # Architecture, CI/CD, security/cost, runbook, case study
 ├── infra/
 │   ├── bootstrap/              # One-time S3 state bucket, GitHub OIDC provider, 4 IAM roles
 │   ├── envs/                   # dev & prod tfvars examples (real *.tfvars are gitignored)
