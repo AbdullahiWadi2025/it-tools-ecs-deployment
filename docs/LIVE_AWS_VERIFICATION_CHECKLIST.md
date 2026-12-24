@@ -1,71 +1,68 @@
-# Live AWS Verification Checklist (Read-Only)
+# Live AWS Verification Checklist — Account `009642155527` (Read-Only Gate 0)
 
-> **Status:** Future approved phase only. **Do NOT request, paste, or commit AWS credentials until written approval is granted.**  
-> **Scope:** Read-only discovery against existing `it-tools-ecs-deployment` resources (`us-west-1`, `tm.awstutorpro.com`, `abdullahi-it-tools-terraform-state`) and real GitHub OIDC claim verification. Zero mutations permitted.
+> **Status:** Read-only Gate 0 discovery only. **Do NOT request, paste, or commit passwords, access keys, or MFA codes.**  
+> **Target Account:** `009642155527` (Owner: **Abdullahi Wadi**, IAM User: **`abdullahi-hassan`**).  
+> **Retired Account:** `226732418423` (and old bucket `abdullahi-it-tools-terraform-state`) — **do NOT reuse**.
 
-**Prerequisites:** AWS CLI v2, `jq`, `dig`, `curl`, Terraform `1.11.4`, `infracost` (optional), and a **read-only IAM role/session**.
+**Prerequisites:** AWS CLI v2 authenticated locally as `arn:aws:iam::009642155527:user/abdullahi-hassan` (NOT root), `jq`, `dig`, `curl`, Terraform `1.11.4`, and `infracost` (optional).
 
 ---
 
-## 1. Identity & Region Sanity Check
+## 1. Identity, IAM Security & Region Sanity Check
 ```bash
-export AWS_REGION="us-west-1"
-export STATE_BUCKET="abdullahi-it-tools-terraform-state"
-export STATE_KEY="it-tools/terraform.tfstate"
-export DOMAIN="tm.awstutorpro.com"
+export TARGET_ACCOUNT="009642155527"
+export IAM_USER="abdullahi-hassan"
+export AWS_REGION="us-west-1" # Or confirm us-west-2 (~$5.50/mo lower fixed dev cost + 4 AZs)
+export NEW_STATE_BUCKET="abdullahi-it-tools-009642155527-tfstate"
 
 aws sts get-caller-identity
-# Confirm expected account ID (e.g., 226732418423) and read-only role ARN.
+# STOP if Account != 009642155527 or Arn uses :root instead of :user/abdullahi-hassan!
+
+aws iam list-mfa-devices --user-name "$IAM_USER" --query 'MFADevices[].{EnableDate:EnableDate,SerialPresent:SerialNumber!=null}' --output table
+aws iam list-access-keys --user-name "$IAM_USER" --query 'AccessKeyMetadata[].{Status:Status,CreateDate:CreateDate}' --output table
+aws iam list-attached-user-policies --user-name "$IAM_USER" --output table
+aws iam list-groups-for-user --user-name "$IAM_USER" --query 'Groups[].GroupName' --output text
+aws iam get-account-summary --query 'SummaryMap.{AccountMFAEnabled:AccountMFAEnabled,AccountAccessKeysPresent:AccountAccessKeysPresent,Users:Users,Roles:Roles,Policies:Policies}' --output table
+aws iam get-account-password-policy --query 'PasswordPolicy.{MinLen:MinimumPasswordLength,Symbols:RequireSymbols,Numbers:RequireNumbers,Upper:RequireUppercaseCharacters,Lower:RequireLowercaseCharacters}' --output table 2>/dev/null || echo "No custom password policy set"
+aws iam list-open-id-connect-providers --output table
+aws iam list-roles --query 'Roles[?!starts_with(Path, `/aws-service-role/`)].{RoleName:RoleName,CreateDate:CreateDate}' --output table
+aws ec2 describe-regions --query 'Regions[].RegionName' --output text
 ```
 
 ---
 
-## 2. Read-Only Resource Existence Inventory (`us-west-1`)
-Run all checks below; record `EXISTS` / `EMPTY` / `ACCESS_DENIED` for each.
-
+## 2. Existing Resources Inventory (Global + Primary Regions)
 ```bash
-# Public DNS & HTTPS endpoint
-dig +short "${DOMAIN}" A CNAME
-curl -sS -I --max-time 10 "https://${DOMAIN}/health" || true
-
-# Terraform state bucket & state object metadata (no state content printed)
-aws s3api head-bucket --bucket "${STATE_BUCKET}"
-aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "it-tools/" \
-  --query 'Contents[].{Key:Key,Size:Size,LastModified:LastModified}' --output table
-
-# ALBs & Target Groups
-aws elbv2 describe-load-balancers --region "${AWS_REGION}" \
-  --query 'LoadBalancers[].{Name:LoadBalancerName,DNS:DNSName,State:State.Code,Vpc:VpcId}' --output table
-
-# ECS Clusters & Services
-aws ecs list-clusters --region "${AWS_REGION}" --output table
-aws ecs describe-services --cluster it-tools-cluster --services it-tools-frontend-service \
-  --region "${AWS_REGION}" \
-  --query 'services[].{Name:serviceName,Status:status,Desired:desiredCount,Running:runningCount,TaskDef:taskDefinition}' \
-  --output table || true
-
-# NAT Gateways & Elastic IPs (biggest silent bill drivers!)
-aws ec2 describe-nat-gateways --region "${AWS_REGION}" \
-  --query 'NatGateways[].{Id:NatGatewayId,State:State,Subnet:SubnetId,EIP:NatGatewayAddresses[0].PublicIp}' --output table
-aws ec2 describe-addresses --region "${AWS_REGION}" \
-  --query 'Addresses[].{AllocationId:AllocationId,PublicIp:PublicIp,AssociationId:AssociationId}' --output table
-
-# ECR Repositories
-aws ecr describe-repositories --region "${AWS_REGION}" \
-  --query 'repositories[].{Name:repositoryName,URI:repositoryUri,Mutability:imageTagMutability}' --output table
-
-# ACM Certificates & CloudWatch Log Groups
-aws acm list-certificates --region "${AWS_REGION}" \
-  --query 'CertificateSummaryList[].{Domain:DomainName,Status:Status,InUse:InUse}' --output table
-aws logs describe-log-groups --region "${AWS_REGION}" --log-group-name-prefix "/ecs/" \
-  --query 'logGroups[].{Name:logGroupName,RetentionDays:retentionInDays,StoredBytes:storedBytes}' --output table
+aws s3api list-buckets --query 'Buckets[].Name' --output table
+for r in us-west-1 us-west-2 us-east-1; do
+  echo "=== Region: $r ==="
+  aws ec2 describe-vpcs --region "$r" --query 'Vpcs[].{VpcId:VpcId,Cidr:CidrBlock,IsDefault:IsDefault}' --output table
+  aws ec2 describe-nat-gateways --region "$r" --query 'NatGateways[].{Id:NatGatewayId,State:State}' --output table
+  aws ec2 describe-addresses --region "$r" --query 'Addresses[].{AllocationId:AllocationId,AssociationId:AssociationId}' --output table
+  aws elbv2 describe-load-balancers --region "$r" --query 'LoadBalancers[].{Name:LoadBalancerName,State:State.Code}' --output table
+  aws ecs list-clusters --region "$r" --output text
+  aws ecr describe-repositories --region "$r" --query 'repositories[].repositoryName' --output text
+  aws acm list-certificates --region "$r" --query 'CertificateSummaryList[].{Domain:DomainName,Status:Status}' --output table
+  aws logs describe-log-groups --region "$r" --query 'logGroups[].logGroupName' --output text
+done
 ```
 
 ---
 
-## 3. Verify Live GitHub OIDC JWT `sub` Claim (Safely)
-`it-tools-ecs-deployment/docs/github-oidc-trust-policy.json` shows `@<id>` suffixes in `sub`, and jobs setting `environment:` **override** `:ref:refs/heads/main` with `:environment:<name>`. Confirm exact claims emitted by **your** GitHub repository before applying `infra/bootstrap/`.
+## 3. Billing, Budgets & Free Tier Checks
+```bash
+aws budgets describe-budgets --account-id "$TARGET_ACCOUNT" --query 'Budgets[].{Name:BudgetName,Limit:BudgetLimit.Amount,Unit:BudgetLimit.Unit}' --output table
+aws freetier get-free-tier-usage --max-items 10
+aws ce get-cost-and-usage \
+  --time-period Start=$(date -u -d '30 days ago' +%Y-%m-%d),End=$(date -u +%Y-%m-%d) \
+  --granularity MONTHLY --metrics UnblendedCost \
+  --query 'ResultsByTime[].Total.UnblendedCost' --output table
+```
+*(In the AWS Console, also confirm **Billing → Credits / Free Tier / Account Plan**, **IAM User and Role Access to Billing Information = Activated**, and **Root Account MFA = Enabled** with zero root access keys.)*
 
+---
+
+## 4. Verify Live GitHub OIDC JWT `sub` Claim (Before Applying `infra/bootstrap/`)
 In a temporary branch or `workflow_dispatch` job with `permissions: { id-token: write }`, decode **only non-secret claims** — **never print `$ACTIONS_ID_TOKEN_REQUEST_TOKEN` or the raw JWT**:
 
 ```bash
@@ -78,36 +75,13 @@ echo "${RAW_JWT}" | cut -d'.' -f2 \
 unset RAW_JWT
 ```
 
-Run once **without** `environment:` (for `ecr-push` / `tf-plan` / `ecs-deploy`) and once **with** `environment: production` and `environment: destroy`. Map the exact prefix into `infra/bootstrap/`.
+Run once **without** `environment:` (for `ecr-push` / `tf-plan` / `ecs-deploy`) and once **with** `environment: production` and `environment: destroy`. Map the exact prefix into `infra/bootstrap/terraform.tfvars`.
 
 ---
 
-## 4. Read-Only `terraform plan -lock=false` (Drift Check)
-```bash
-terraform version # Confirm 1.11.4
-terraform -chdir=infra init -backend-config=backend.hcl -lockfile=readonly
-terraform -chdir=infra plan -lock=false -var-file=envs/dev.tfvars -out=readonly-check.tfplan
-terraform -chdir=infra show -no-color readonly-check.tfplan | grep -E "Plan:|will be destroyed|must be replaced"
-rm -f infra/readonly-check.tfplan
-```
-
----
-
-## 5. Real Cost Verification (`infracost`)
-```bash
-infracost breakdown --path infra --terraform-var-file infra/envs/dev.tfvars
-infracost breakdown --path infra --terraform-var-file infra/envs/prod.tfvars
-infracost breakdown --path infra --terraform-var-file infra/envs/prod.tfvars \
-  --terraform-var aws_region=us-west-2 --terraform-var 'azs=["us-west-2a","us-west-2b"]'
-```
-
----
-
-## 6. Stop-Gate Criteria (Halt Immediately & Escalate)
-Stop all further steps and notify the Technical Lead if **any** of the following occur:
-- `aws sts get-caller-identity` returns an unexpected account ID or admin/write role.
-- Unaccounted billing resources exist (orphaned NAT Gateways, unassociated EIPs, running ALBs/ECS services not tracked in state).
-- `terraform plan -lock=false` reports **any** `will be destroyed` or `must be replaced` on stateful/network/ALB/ECR/state resources.
-- Live GitHub OIDC `sub` claim does not match the configured `infra/bootstrap/` trust policy pattern.
-- `infracost` monthly total exceeds the approved budget threshold by >10%.
-- External DNS (`tm.awstutorpro.com`) points to an unknown IP/ALB or stale dangling target (subdomain takeover risk).
+## 5. Stop-Gate Criteria (Halt Immediately & Escalate)
+- `aws sts get-caller-identity` returns an account other than `009642155527` or uses `:root`.
+- `AccountMFAEnabled != 1` or `AccountAccessKeysPresent != 0` on root.
+- Unexpected NAT Gateways, EIPs, ALBs, ECS clusters, or conflicting OIDC providers exist.
+- Live GitHub OIDC `sub` claim does not match `infra/bootstrap/` trust policy.
+- `infracost` monthly total exceeds the approved `monthly_budget_usd`.

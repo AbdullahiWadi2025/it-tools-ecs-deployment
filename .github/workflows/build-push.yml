@@ -21,9 +21,6 @@ concurrency:
   group: build-push-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  ECR_REPOSITORY: it-tools-frontend
-
 jobs:
   build-and-push:
     if: github.ref == 'refs/heads/main'
@@ -36,28 +33,30 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Build Docker Image (Immutable SHA Tag)
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t "it-tools-frontend:${IMAGE_TAG}" .
+
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ECR_PUSH_ARN || vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
 
-      - name: Build Docker Image
+      - name: Tag and Push Immutable Image to ECR
         env:
           REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'it-tools-dev-frontend' }}
+          IMAGE_TAG: ${{ github.sha }}
         run: |
-          docker build \
-            -t "${REGISTRY}/${ECR_REPOSITORY}:${GITHUB_SHA}" \
-            -t "${REGISTRY}/${ECR_REPOSITORY}:latest" \
-            .
-
-      - name: Push Docker Image
-        env:
-          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-        run: |
-          docker push "${REGISTRY}/${ECR_REPOSITORY}:${GITHUB_SHA}"
-          docker push "${REGISTRY}/${ECR_REPOSITORY}:latest"
+          set -euo pipefail
+          TARGET="${REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          docker tag "it-tools-frontend:${IMAGE_TAG}" "${TARGET}"
+          docker push "${TARGET}"
+          echo "Pushed immutable image: ${TARGET}"

@@ -22,14 +22,6 @@ concurrency:
   group: deploy-ecs-production
   cancel-in-progress: false
 
-env:
-  ECR_REPOSITORY: it-tools-frontend
-  ECS_CLUSTER: it-tools-cluster
-  ECS_SERVICE: it-tools-frontend-service
-  TASK_FAMILY: it-tools-frontend-task
-  CONTAINER_NAME: it-tools-frontend
-  HEALTH_URL: https://tm.awstutorpro.com/health
-
 jobs:
   deploy:
     if: >
@@ -39,11 +31,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
+    env:
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'it-tools-dev-frontend' }}
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER || 'it-tools-dev-cluster' }}
+      ECS_SERVICE: ${{ vars.ECS_SERVICE || 'it-tools-dev-frontend-service' }}
+      TASK_FAMILY: ${{ vars.TASK_FAMILY || 'it-tools-dev-frontend-task' }}
+      CONTAINER_NAME: ${{ vars.CONTAINER_NAME || 'it-tools-dev-frontend' }}
+      HEALTH_URL: ${{ vars.HEALTH_URL }}
+
     steps:
       - name: Configure AWS Credentials
         uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ECS_DEPLOY_ARN || vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
       - name: Login to Amazon ECR
@@ -133,6 +133,8 @@ jobs:
 
       - name: Check Application Health
         run: |
+          set -euo pipefail
+          test -n "${HEALTH_URL}" || { echo "ERROR: Repository variable HEALTH_URL is required." >&2; exit 1; }
           BODY="$(curl -fsS --max-time 10 --retry 5 --retry-delay 5 "${HEALTH_URL}")"
           echo "Health response: ${BODY}"
           echo "${BODY}" | grep -q '"ok"'

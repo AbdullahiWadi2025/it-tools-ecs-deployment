@@ -5,9 +5,7 @@ WORKDIR /app
 
 COPY app/package.json app/pnpm-lock.yaml ./
 
-RUN npm install -g pnpm@9.11.0
-
-RUN pnpm install --frozen-lockfile
+RUN npm install -g pnpm@9.11.0 && pnpm install --frozen-lockfile
 
 COPY app .
 
@@ -25,13 +23,13 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 
 COPY nginx.conf /etc/nginx/nginx.conf
 
-USER nginx
+USER 101:101
 
 EXPOSE 8080
 
 STOPSIGNAL SIGQUIT
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/health >/dev/null || exit 1
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
 
 CMD ["nginx", "-g", "daemon off;"]

@@ -183,6 +183,10 @@ resource "aws_ecs_service" "frontend" {
     container_port   = var.container_port
   }
 
+  lifecycle {
+    ignore_changes = [task_definition, desired_count]
+  }
+
   tags = {
     Name = "${var.name_prefix}-frontend-service"
   }

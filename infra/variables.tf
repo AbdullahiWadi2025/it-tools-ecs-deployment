@@ -112,7 +112,7 @@ variable "nat_gateway_count" {
 variable "domain_name" {
   description = "FQDN for the ACM certificate and HTTPS endpoint"
   type        = string
-  default     = "tm.awstutorpro.com"
+  default     = "dev.example.com"
 
   validation {
     condition     = length(var.domain_name) >= 3 && can(regex("^[a-z0-9.-]+\\.[a-z]{2,}$", var.domain_name))

@@ -22,7 +22,8 @@ locals {
     var.permissions_boundary_arn != "" ? var.permissions_boundary_arn : null
   )
 
-  ecs_exec_role_scope = var.ecs_execution_role_arn != "" ? var.ecs_execution_role_arn : "arn:${local.partition}:iam::${local.account_id}:role/${var.project}-*ecs*execution*"
+  ecs_exec_role_scope         = var.ecs_execution_role_arn != "" ? var.ecs_execution_role_arn : "arn:${local.partition}:iam::${local.account_id}:role/${var.project}-*ecs*execution*"
+  state_key_prefix_normalized = "${trimsuffix(var.state_key_prefix, "/")}/"
 }
 
 # ------------------------------------------------------------------------------
@@ -461,7 +462,7 @@ data "aws_iam_policy_document" "tf_plan" {
     condition {
       test     = "StringLike"
       variable = "s3:prefix"
-      values   = ["${var.state_key_prefix}*"]
+      values   = ["${local.state_key_prefix_normalized}*"]
     }
   }
 
@@ -469,14 +470,14 @@ data "aws_iam_policy_document" "tf_plan" {
     sid       = "StateReadAndLock"
     effect    = "Allow"
     actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.tfstate.arn}/${var.state_key_prefix}*"]
+    resources = ["${aws_s3_bucket.tfstate.arn}/${local.state_key_prefix_normalized}*"]
   }
 
   statement {
     sid       = "NativeS3Lockfile"
     effect    = "Allow"
     actions   = ["s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.tfstate.arn}/${var.state_key_prefix}*.tflock"]
+    resources = ["${aws_s3_bucket.tfstate.arn}/${local.state_key_prefix_normalized}*.tflock"]
   }
 
   statement {
@@ -539,13 +540,19 @@ data "aws_iam_policy_document" "tf_apply" {
     effect    = "Allow"
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.tfstate.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${local.state_key_prefix_normalized}*"]
+    }
   }
 
   statement {
     sid       = "StateReadWrite"
     effect    = "Allow"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.tfstate.arn}/${var.state_key_prefix}*"]
+    resources = ["${aws_s3_bucket.tfstate.arn}/${local.state_key_prefix_normalized}*"]
   }
 
   # Explicit Deny prevents tf-apply from deleting or modifying bucket policies
@@ -908,13 +915,51 @@ data "aws_iam_policy_document" "tf_destroy" {
     effect    = "Allow"
     actions   = ["s3:ListBucket"]
     resources = [aws_s3_bucket.tfstate.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${local.state_key_prefix_normalized}*"]
+    }
   }
 
   statement {
     sid       = "StateReadWrite"
     effect    = "Allow"
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.tfstate.arn}/${var.state_key_prefix}*"]
+    resources = ["${aws_s3_bucket.tfstate.arn}/${local.state_key_prefix_normalized}*"]
+  }
+
+  # Explicit Deny prevents tf-destroy from deleting or modifying bucket policies
+  # on the Terraform state bucket, state log bucket, or any non-project bucket.
+  statement {
+    sid    = "DenyProtectedBucketPolicyTampering"
+    effect = "Deny"
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteBucketPolicy",
+      "s3:PutBucketPolicy"
+    ]
+    resources = compact([
+      aws_s3_bucket.tfstate.arn,
+      "${aws_s3_bucket.tfstate.arn}/*",
+      var.enable_state_access_logging ? aws_s3_bucket.state_logs[0].arn : "",
+      var.enable_state_access_logging ? "${aws_s3_bucket.state_logs[0].arn}/*" : ""
+    ])
+  }
+
+  statement {
+    sid    = "DenyNonProjectBucketPolicyTampering"
+    effect = "Deny"
+    actions = [
+      "s3:DeleteBucket",
+      "s3:DeleteBucketPolicy",
+      "s3:PutBucketPolicy"
+    ]
+    not_resources = [
+      "arn:${local.partition}:s3:::${var.project}-*",
+      "arn:${local.partition}:s3:::${var.project}-*/*"
+    ]
   }
 
   statement {

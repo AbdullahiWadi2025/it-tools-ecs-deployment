@@ -38,9 +38,14 @@ variable "state_bucket_name" {
 }
 
 variable "state_key_prefix" {
-  description = "Key prefix inside the state bucket used for IAM scoping"
+  description = "Key prefix inside the state bucket used for IAM scoping (normalized to end with '/')"
   type        = string
   default     = "it-tools/"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*/?$", var.state_key_prefix)) && !strcontains(var.state_key_prefix, "..")
+    error_message = "state_key_prefix must be a non-empty relative S3 key prefix without leading slashes or '..'."
+  }
 }
 
 variable "enable_state_kms" {
