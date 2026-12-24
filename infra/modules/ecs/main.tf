@@ -101,6 +101,43 @@ resource "aws_ecs_task_definition" "frontend" {
   }
 
   container_definitions = jsonencode([
+    {
+      # Fargate creates empty ephemeral volumes owned by root:root (0755).
+      # Reusing the pinned app image avoids an extra pull while keeping the
+      # main container non-root, read-only, and with ALL capabilities dropped.
+      name                   = "tmp-init"
+      image                  = var.container_image
+      essential              = false
+      user                   = "0:0"
+      readonlyRootFilesystem = true
+      entryPoint             = ["sh", "-c"]
+      command                = ["chown ${var.container_user} /tmp && chmod 0700 /tmp"]
+
+      linuxParameters = {
+        capabilities = {
+          drop = ["ALL"]
+          add  = ["CHOWN", "FOWNER"]
+        }
+      }
+
+      mountPoints = [
+        {
+          sourceVolume  = "tmp"
+          containerPath = "/tmp"
+          readOnly      = false
+        }
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.ecs.name
+          awslogs-region        = var.aws_region
+          awslogs-stream-prefix = "tmp-init"
+        }
+      }
+    },
     merge(
       {
         name                   = "${var.name_prefix}-frontend"
@@ -109,6 +146,13 @@ resource "aws_ecs_task_definition" "frontend" {
         user                   = var.container_user
         readonlyRootFilesystem = true
         stopTimeout            = 30
+
+        dependsOn = [
+          {
+            containerName = "tmp-init"
+            condition     = "SUCCESS"
+          }
+        ]
 
         linuxParameters = {
           capabilities = {
