@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import markdownit from 'markdown-it';
+import DOMPurify from 'dompurify';
 import TextareaCopyable from '@/components/TextareaCopyable.vue';
 
 const inputMarkdown = ref('');
@@ -10,10 +11,11 @@ const outputHtml = computed(() => {
 
 function printHtml() {
   const w = window.open();
-  if (w === null) {
+  if (!w) {
     return;
   }
-  w.document.body.innerHTML = outputHtml.value;
+  w.opener = null;
+  w.document.body.innerHTML = DOMPurify.sanitize(outputHtml.value);
   w.print();
 }
 </script>

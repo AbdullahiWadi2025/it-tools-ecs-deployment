@@ -1,0 +1,9 @@
+# Example S3 backend configuration for:
+#   terraform -chdir=infra init -backend-config=backend.hcl
+# Do NOT commit real client backend.hcl files if they contain private identifiers.
+
+bucket       = "replace-with-your-terraform-state-bucket"
+key          = "it-tools/dev/terraform.tfstate"
+region       = "us-west-1"
+encrypt      = true
+use_lockfile = true

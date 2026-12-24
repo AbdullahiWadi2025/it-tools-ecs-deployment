@@ -1,8 +1,8 @@
 # IT Tools Frontend Deployment on AWS ECS
 
-This project deploys a containerized frontend application on AWS using Terraform, Docker, Amazon ECS Fargate, and GitHub Actions.
+This project deploys the containerized **IT Tools** frontend application (**Vue 3 + Vite 4 + Nginx**, 86 developer utility tools, upstream **GNU GPLv3**) on AWS using Terraform, Docker, Amazon ECS Fargate, and GitHub Actions.
 
-The infrastructure is created with reusable Terraform modules. The application runs on Amazon ECS Fargate behind an Application Load Balancer. Docker images are stored in Amazon ECR, and GitHub Actions automates the infrastructure deployment and application deployment using OpenID Connect (OIDC). HTTPS is provided through AWS Certificate Manager, and Amazon CloudWatch collects application logs from the ECS tasks.
+The infrastructure is organized into reusable Terraform modules. The application runs on Amazon ECS Fargate behind an Application Load Balancer (ALB). Docker images are stored in Amazon ECR (with `scan_on_push = true` enabled), and GitHub Actions automates CI checks, container builds, ECS deployments, and Terraform workflows using OpenID Connect (OIDC). HTTPS is provided through AWS Certificate Manager (ACM), and Amazon CloudWatch collects container logs streamed from Nginx (`/dev/stdout` and `/dev/stderr`).
 
 ---
 
@@ -12,130 +12,77 @@ The infrastructure is created with reusable Terraform modules. The application r
   <img src="docs/architecture-diagram..png" alt="AWS Architecture Diagram" width="100%">
 </p>
 
-The architecture consists of a custom Amazon VPC in the **us-west-1** region with public and private subnets across two Availability Zones.
+> **Diagram notes:** The committed image filename intentionally has a double dot (`docs/architecture-diagram..png`). The diagram depicts two ECS tasks for high availability, while the current **dev** Terraform defaults run `desired_count = 1` (`256` CPU / `512` MiB memory). See [Dev vs Production Sizing](#dev-vs-production-sizing).
 
-Users access the application using a custom domain. The external DNS provider points the domain to the Application Load Balancer.
+The architecture consists of a custom Amazon VPC in **`us-west-1`** with public and private subnets across two Availability Zones:
 
-The Application Load Balancer terminates HTTPS using AWS Certificate Manager and forwards traffic to Amazon ECS Fargate tasks running inside private subnets.
-
-The ECS tasks pull Docker images from Amazon ECR and send application logs to Amazon CloudWatch. Outbound internet access is provided through a NAT Gateway.
-
-Terraform stores its remote state inside Amazon S3 using native S3 state locking.
-
----
-
-1. What is this application?
-
-IT Tools is a frontend web application that provides a collection of useful utilities for developers and IT professionals. It includes tools such as generators, converters, encoders, decoders, and other utilities that can be accessed through a web browser. I chose this application because it is lightweight and easy to containerize. This allowed me to focus on deploying the application to AWS and learning cloud infrastructure instead of developing an application from scratch.
-
-2. Why did you choose this application?
-
-I chose IT Tools because it is simple enough to deploy while still being a realistic application. It allowed me to learn Docker, Amazon ECS Fargate, Terraform, and GitHub Actions without spending time building the application itself. My goal was to understand the deployment process, networking, and Infrastructure as Code. This project gave me hands-on experience with the AWS services that are commonly used in real deployments.
-
-3. Why did you host it on ECS instead of a VM, Vercel, or Netlify?
-
-I wanted to learn how containerized applications are deployed on AWS. Amazon ECS Fargate let me focus on managing containers without maintaining virtual machines. It also integrates well with Amazon ECR, Application Load Balancers, CloudWatch, and Terraform, which were all technologies I wanted to learn. While Vercel or Netlify would have been easier, they would not have provided the same hands-on experience with AWS infrastructure.
-
-4. How many users are there or how many are you expecting?
-
-This project was built for learning and demonstrating cloud deployment, so it doesn't have production users today. With the current configuration of a single ECS Fargate task, I would expect it to comfortably handle around 20–50 concurrent users, depending on the type of requests and available resources. If more capacity were needed, I could increase the task size or add additional ECS tasks behind the Application Load Balancer. This architecture was designed to make scaling straightforward as demand grows.
-
+- Users access the application using a custom domain. An external DNS provider points the domain to the Application Load Balancer.
+- The ALB terminates HTTPS using ACM (validated via `aws_acm_certificate_validation`) and forwards traffic to ECS Fargate tasks in private subnets.
+- ECS tasks pull Docker images from Amazon ECR and stream Nginx logs to Amazon CloudWatch. Outbound internet access is provided through a single NAT Gateway.
+- Terraform stores remote state in Amazon S3 with encryption enabled (`encrypt = true`) and native S3 state locking (`use_lockfile = true`, Terraform `>= 1.10.0`).
 
 ---
 
-# HTTPS
+# Application Overview
 
-The application is publicly available over HTTPS using AWS Certificate Manager (ACM) and an Application Load Balancer.
+- **Stack:** Vue 3, Vite 4, TypeScript, Naive UI, served as static assets by Nginx (`nginx:1.28-alpine`, pinned by SHA256 digest)
+- **Catalog:** 86 browser-based developer and IT utilities (converters, generators, encoders, decoders, formatters, etc.)
+- **License:** Upstream IT-Tools is licensed under **GNU GPLv3** — see [LICENSES.md](LICENSES.md) for compliance details
+- **Container hardening:** Multi-stage build (`node:22-alpine` pinned by digest → `nginx:1.28-alpine` pinned by digest), `VITE_VERCEL_ENV=production` (excludes demo routes), root-owned read-only static assets, non-root `USER nginx`, unprivileged port `8080`, `STOPSIGNAL SIGQUIT`, `HEALTHCHECK`, root `.dockerignore`, `server_tokens off`, `gzip`, CSP/HSTS/security headers, and `Cache-Control` via `map` (so server-level headers inherit cleanly across all locations).
 
-Application URL
+---
 
-```
-https://tm.awstutorpro.com
-```
+# HTTPS & Health Check
+
+- **Application URL:** `https://tm.awstutorpro.com`
+- **Health Endpoint:** `https://tm.awstutorpro.com/health` (returns HTTP `200` JSON `{"status":"ok"}` with `access_log off;`)
 
 <p align="center">
   <img src="docs/https.png" alt="HTTPS Application" width="100%">
 </p>
 
----
-
-# Health Check
-
-The deployment workflow verifies that the application is healthy after each deployment by checking the `/health` endpoint.
-
-Health Endpoint
-
-```
-https://tm.awstutorpro.com/health
-```
-
 <p align="center">
   <img src="docs/health-check.png" alt="Health Check" width="100%">
 </p>
+
+> **Live AWS Status (Unverified without credentials):** Deployment screenshots and URLs reflect prior runs documented in git history. Current live AWS resources, ACM validation status, DNS records, IAM OIDC trust policy, and runtime endpoint health have **not** been independently verified in this environment because no AWS credentials or live API access are present.
 
 ---
 
 # GitHub Actions Workflows
 
-This project uses four GitHub Actions workflows.
+All workflows pin actions to full commit SHAs, set `persist-credentials: false` on checkout, define `concurrency` groups, and enforce `timeout-minutes`.
 
-## 1. Build and Push Docker Image
+## 1. CI (`.github/workflows/ci.yml`)
+Runs on `pull_request` and `push` to `main` (no AWS credentials required):
+- **App job:** `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit:run`, `pnpm build` (with `VITE_VERCEL_ENV=production`) on Node `22` / `pnpm@9.11.0`.
+- **Terraform job:** `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate` (Terraform `1.11.4`).
 
-Builds the Docker image.
-
-Authenticates to AWS using GitHub OIDC.
-
-Logs into Amazon ECR.
-
-Builds the Docker image.
-
-Pushes the Docker image to Amazon ECR.
+## 2. Build and Push Docker Image (`.github/workflows/build-push.yml`)
+Runs on `push` to `main` (path-filtered) and `workflow_dispatch` (guarded to `refs/heads/main`). Authenticates via GitHub OIDC, logs into ECR, and builds/pushes **both** `:${GITHUB_SHA}` and `:latest`.
 
 <p align="center">
   <img src="docs/workflow-build-push.png" alt="Build and Push Docker Image Workflow" width="100%">
 </p>
 
----
-
-## 2. Deploy to ECS
-
-Runs automatically after the **Build and Push Docker Image** workflow completes successfully.
-
-Forces a new ECS deployment.
-
-Waits until the ECS service becomes stable.
-
-Verifies the application by checking the `/health` endpoint.
+## 3. Deploy to ECS (`.github/workflows/deploy.yml`)
+Triggers after **Build and Push Docker Image** succeeds (`head_branch == 'main'` required) or via `workflow_dispatch` on `main`. Forces a new ECS deployment, waits for service stability, and verifies `https://tm.awstutorpro.com/health` with retries and a JSON `"ok"` check.
 
 <p align="center">
   <img src="docs/workflow-deploy-ecs.png" alt="Deploy to ECS Workflow" width="100%">
 </p>
 
----
-
-## 3. Terraform Deploy
-
-Initializes Terraform.
-
-Checks Terraform formatting.
-
-Validates the Terraform configuration.
-
-Creates a Terraform execution plan.
-
-Applies infrastructure changes.
+## 4. Terraform Deploy (`.github/workflows/terraform.yml`)
+- **`pull_request`:** Runs credential-free `terraform fmt -check -recursive`, `terraform init -backend=false`, and `terraform validate` (no `plan` or `apply`).
+- **`push` to `main`:** Runs `validate` followed by `terraform plan -out=tfplan` (no `apply`).
+- **`workflow_dispatch` on `main`:** Runs `validate` followed by `plan` and `apply`, gated by the **`production`** GitHub environment.
 
 <p align="center">
   <img src="docs/workflow-terraform-deploy.png" alt="Terraform Deploy Workflow" width="100%">
 </p>
 
----
-
-## 4. Terraform Destroy
-
-Destroys all infrastructure created by Terraform.
-
-Used to remove the AWS environment when it is no longer needed.
+## 5. Terraform Destroy (`.github/workflows/terraform-destroy.yml`)
+Manual `workflow_dispatch` only on `main`. Requires typing `DESTROY` in the `confirm` input, approval on the **`destroy`** GitHub environment, shares the `terraform-infra` concurrency group, and generates a `terraform plan -destroy -out=tfdestroy` plan before applying it.
 
 <p align="center">
   <img src="docs/workflow-terraform-destroy.png" alt="Terraform Destroy Workflow" width="100%">
@@ -143,48 +90,53 @@ Used to remove the AWS environment when it is no longer needed.
 
 ---
 
-# Local Setup
+# Dev vs Production Sizing
 
-## Prerequisites
+| Setting | Dev Default (`infra/modules/ecs/variables.tf`) | Recommended Production Baseline |
+| --- | --- | --- |
+| `cpu` | `256` (0.25 vCPU) | `512`–`1024` (validate under load) |
+| `memory` | `512` MiB | `1024`–`2048` MiB |
+| `desired_count` | `1` task | `>= 2` tasks across AZs |
+| `log_retention_days` | `7` days | `30`–`90+` days per compliance policy |
+| `force_delete` (ECR) | `false` | `false` |
 
-Docker
+See [AWS_COST_ESTIMATE.md](AWS_COST_ESTIMATE.md) for detailed cost breakdowns.
 
-Git
+---
 
-Terraform
+# Local Setup & Validation Commands
 
-AWS CLI
-
-Clone the repository.
-
-```bash
-git clone https://github.com/AbdullahiWadi2025/it-tools-ecs-deployment.git
-
-cd it-tools-ecs-deployment
-```
-
-Build the Docker image.
+## Docker (Local Run)
 
 ```bash
 docker build -t it-tools-frontend .
+docker run --rm -p 8080:8080 it-tools-frontend
+curl -fsS http://localhost:8080/health
 ```
 
-Run the container.
+Open `http://localhost:8080` in your browser.
+
+## Local Validation Commands
 
 ```bash
-docker run -p 8080:8080 it-tools-frontend
-```
+# Terraform (no AWS credentials or remote backend required)
+terraform fmt -check -recursive infra/
+terraform -chdir=infra init -backend=false
+terraform -chdir=infra validate
 
-Verify the application.
+# Static analysis & security checks (when installed)
+tflint --recursive --chdir=infra
+actionlint
+hadolint Dockerfile
+trivy config infra/
+checkov -d infra/
 
-```bash
-curl http://localhost:8080/health
-```
-
-Open your browser.
-
-```
-http://localhost:8080
+# Frontend checks
+pnpm --dir app install --frozen-lockfile
+pnpm --dir app lint
+pnpm --dir app typecheck
+pnpm --dir app test:unit:run
+VITE_VERCEL_ENV=production pnpm --dir app build
 ```
 
 ---
@@ -193,18 +145,15 @@ http://localhost:8080
 
 ```text
 it-tools-ecs-deployment/
-│
-├── .github/
-│   └── workflows/
-│       ├── build-push.yml
-│       ├── deploy.yml
-│       ├── terraform.yml
-│       └── terraform-destroy.yml
-│
-├── app/
-│
+├── .github/workflows/
+│   ├── ci.yml
+│   ├── build-push.yml
+│   ├── deploy.yml
+│   ├── terraform.yml
+│   └── terraform-destroy.yml
+├── app/                              # Upstream IT-Tools (Vue 3 + Vite 4, GNU GPLv3)
 ├── docs/
-│   ├── architecture-diagram.png
+│   ├── architecture-diagram..png     # Double-dot filename in git history
 │   ├── github-oidc-trust-policy.json
 │   ├── health-check.png
 │   ├── https.png
@@ -212,42 +161,26 @@ it-tools-ecs-deployment/
 │   ├── workflow-deploy-ecs.png
 │   ├── workflow-terraform-deploy.png
 │   └── workflow-terraform-destroy.png
-│
 ├── infra/
-│   ├── backend.tf
 │   ├── main.tf
 │   ├── outputs.tf
-│   ├── provider.tf
+│   ├── provider.tf                   # Includes S3 backend block (no separate backend.tf)
 │   ├── variables.tf
-│   │
+│   ├── .terraform.lock.hcl
 │   └── modules/
-│       ├── acm/
-│       │   ├── main.tf
-│       │   ├── outputs.tf
-│       │   └── variables.tf
-│       │
-│       ├── alb/
-│       │   ├── main.tf
-│       │   ├── outputs.tf
-│       │   └── variables.tf
-│       │
-│       ├── ecr/
-│       │   ├── main.tf
-│       │   ├── outputs.tf
-│       │   └── variables.tf
-│       │
-│       ├── ecs/
-│       │   ├── main.tf
-│       │   ├── outputs.tf
-│       │   └── variables.tf
-│       │
-│       └── vpc/
-│           ├── main.tf
-│           ├── outputs.tf
-│           └── variables.tf
-│
+│       ├── acm/                      # Certificate + aws_acm_certificate_validation
+│       ├── alb/                      # Public ALB, TLS 1.3 HTTPS, HTTP->HTTPS 301
+│       ├── ecr/                      # scan_on_push = true, force_delete var (default false)
+│       ├── ecs/                      # Fargate cluster/task/service, parameterized region/sizing
+│       └── vpc/                      # 2-AZ public/private VPC, 1 NAT GW in us-west-1
+├── .dockerignore
+├── .gitignore
 ├── Dockerfile
 ├── nginx.conf
+├── AWS_COST_ESTIMATE.md
+├── CLIENT_STARTER_KIT_READINESS.md
+├── COMMERCIAL_STARTER_KIT_PLAN.md
+├── LICENSES.md
 └── README.md
 ```
 
@@ -255,32 +188,37 @@ it-tools-ecs-deployment/
 
 # Security
 
-GitHub Actions authenticates to AWS using OpenID Connect (OIDC).
-
-AWS Access Keys are never stored in GitHub.
-
-Terraform state is stored remotely in Amazon S3.
-
-Native S3 state locking prevents multiple Terraform deployments from running at the same time.
-
-HTTPS is provided through AWS Certificate Manager.
-
-ECS tasks run inside private subnets.
-
-Security Groups restrict communication between the Application Load Balancer and the ECS tasks.
+- GitHub Actions authenticates to AWS via **OpenID Connect (OIDC)** — no long-lived AWS access keys are stored in GitHub.
+- All GitHub Actions are pinned to full commit SHAs with `persist-credentials: false`, least-privilege `permissions`, `concurrency` groups, and `timeout-minutes`.
+- Terraform state is stored remotely in Amazon S3 with `encrypt = true` and native S3 locking (`use_lockfile = true`).
+- Amazon ECR has **`scan_on_push = true`** enabled (`infra/modules/ecr/main.tf`).
+- HTTPS is terminated at the ALB using ACM with TLS 1.3 (`ELBSecurityPolicy-TLS13-1-2-2021-06`) and HTTP→HTTPS 301 redirect.
+- ECS tasks run in private subnets behind security groups restricting ingress to the ALB security group on port `8080`.
+- Container runs as non-root `USER nginx` with root-owned read-only static assets, `server_tokens off`, and strict HTTP security headers.
 
 ---
 
-# Future Improvements
+# Deferred Items (S3 Scope)
 
-Blue Green deployments
+The following production hardening items are intentionally **deferred** from the current phase and remain documented for future work:
 
-Automatic image versioning
+- Terraform-managed IAM / OIDC bootstrap stack
+- Terraform-managed S3 remote state bucket resource (versioning/KMS/public access block)
+- AWS Budgets and cost anomaly alerts
+- VPC Interface/Gateway endpoints (ECR, Logs, S3) to reduce NAT Gateway data transfer
+- CloudWatch alarms, metric filters, dashboards, and SNS notification stacks
+- AWS WAF on the ALB
+- ALB access-log S3 bucket and logging configuration
+- ECS `readonlyRootFilesystem = true` with `/tmp` ephemeral volume mount
+- ECR image lifecycle policies and immutable tag enforcement (`IMMUTABLE`)
+- Region migration evaluation (current deployment remains in **`us-west-1`**)
+- Blue/green deployments and multi-environment workspaces/overlays
 
-Multiple deployment environments
+---
 
-CloudWatch dashboards
+# Project Documentation
 
-Infrastructure security scanning
-
-Container image scanning
+- [LICENSES.md](LICENSES.md) — Open-source licensing and GNU GPLv3 considerations
+- [AWS_COST_ESTIMATE.md](AWS_COST_ESTIMATE.md) — Estimated AWS costs across dev and production profiles
+- [CLIENT_STARTER_KIT_READINESS.md](CLIENT_STARTER_KIT_READINESS.md) — Starter-kit readiness assessment
+- [COMMERCIAL_STARTER_KIT_PLAN.md](COMMERCIAL_STARTER_KIT_PLAN.md) — Commercialization and packaging roadmap

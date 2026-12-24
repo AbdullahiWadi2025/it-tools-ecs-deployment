@@ -23,13 +23,28 @@ const validUuidRules = [
   },
 ];
 
+function getRandomNsecs(): number {
+  const max = 10000;
+  const uint32Range = 0x100000000;
+  const limit = uint32Range - (uint32Range % max);
+  const buffer = new Uint32Array(1);
+  let value: number;
+
+  do {
+    globalThis.crypto.getRandomValues(buffer);
+    value = buffer[0];
+  } while (value >= limit);
+
+  return value % max;
+}
+
 const generators = {
   NIL: () => nilUuid,
   v1: (index: number) => generateUuidV1({
     clockseq: index,
     msecs: Date.now(),
-    nsecs: Math.floor(Math.random() * 10000),
-    node: Array.from({ length: 6 }, () => Math.floor(Math.random() * 256)),
+    nsecs: getRandomNsecs(),
+    node: Array.from(globalThis.crypto.getRandomValues(new Uint8Array(6))),
   }),
   v3: () => generateUuidV3(v35Args.value.name, v35Args.value.namespace),
   v4: () => generateUuidV4(),

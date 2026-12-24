@@ -8,41 +8,133 @@ on:
       - completed
 
   workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Immutable ECR image tag to deploy (defaults to current commit SHA; 'latest' is rejected)"
+        type: string
+        required: false
 
 permissions:
   id-token: write
   contents: read
 
+concurrency:
+  group: deploy-ecs-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     if: >
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
 
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'it-tools-dev-frontend' }}
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER || 'it-tools-dev-cluster' }}
+      ECS_SERVICE: ${{ vars.ECS_SERVICE || 'it-tools-dev-frontend-service' }}
+      TASK_FAMILY: ${{ vars.TASK_FAMILY || 'it-tools-dev-frontend-task' }}
+      CONTAINER_NAME: ${{ vars.CONTAINER_NAME || 'it-tools-dev-frontend' }}
+      HEALTH_URL: ${{ vars.HEALTH_URL }}
 
     steps:
       - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v5
+        uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ECS_DEPLOY_ARN || vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      - name: Deploy New Image to ECS
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
+
+      - name: Register Task Definition Revision and Deploy
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          EVENT_NAME: ${{ github.event_name }}
+          WORKFLOW_RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+          CURRENT_SHA: ${{ github.sha }}
         run: |
+          set -euo pipefail
+
+          if [ "${EVENT_NAME}" = "workflow_run" ]; then
+            IMAGE_TAG="${WORKFLOW_RUN_SHA}"
+          else
+            IMAGE_TAG="${INPUT_IMAGE_TAG:-${CURRENT_SHA}}"
+          fi
+
+          if [ -z "${IMAGE_TAG}" ] || [ "${IMAGE_TAG}" = "latest" ]; then
+            echo "ERROR: Invalid IMAGE_TAG='${IMAGE_TAG}'. An immutable tag (e.g., git SHA) is required." >&2
+            exit 1
+          fi
+
+          IMAGE_URI="${REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          echo "Deploying immutable image: ${IMAGE_URI}"
+
+          PREV_TASK_DEF_ARN="$(aws ecs describe-services \
+            --cluster "${ECS_CLUSTER}" \
+            --services "${ECS_SERVICE}" \
+            --region "${AWS_REGION}" \
+            --query 'services[0].taskDefinition' \
+            --output text)"
+          echo "Previous task definition (rollback target): ${PREV_TASK_DEF_ARN}"
+          echo "PREV_TASK_DEF_ARN=${PREV_TASK_DEF_ARN}" >> "${GITHUB_ENV}"
+
+          TASK_DEF_JSON="$(aws ecs describe-task-definition \
+            --task-definition "${TASK_FAMILY}" \
+            --region "${AWS_REGION}" \
+            --query 'taskDefinition')"
+
+          NEW_TASK_DEF_JSON="$(echo "${TASK_DEF_JSON}" | jq \
+            --arg IMAGE "${IMAGE_URI}" \
+            --arg CONTAINER "${CONTAINER_NAME}" \
+            'del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)
+             | .containerDefinitions |= map(if .name == $CONTAINER then .image = $IMAGE else . end)')"
+
+          NEW_TASK_DEF_ARN="$(aws ecs register-task-definition \
+            --region "${AWS_REGION}" \
+            --cli-input-json "${NEW_TASK_DEF_JSON}" \
+            --query 'taskDefinition.taskDefinitionArn' \
+            --output text)"
+          echo "Registered new task definition: ${NEW_TASK_DEF_ARN}"
+          echo "NEW_TASK_DEF_ARN=${NEW_TASK_DEF_ARN}" >> "${GITHUB_ENV}"
+
           aws ecs update-service \
-            --cluster it-tools-cluster \
-            --service it-tools-frontend-service \
-            --force-new-deployment \
-            --region ${{ vars.AWS_REGION }}
+            --cluster "${ECS_CLUSTER}" \
+            --service "${ECS_SERVICE}" \
+            --task-definition "${NEW_TASK_DEF_ARN}" \
+            --region "${AWS_REGION}"
 
       - name: Wait for ECS Service
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
           aws ecs wait services-stable \
-            --cluster it-tools-cluster \
-            --services it-tools-frontend-service \
-            --region ${{ vars.AWS_REGION }}
+            --cluster "${ECS_CLUSTER}" \
+            --services "${ECS_SERVICE}" \
+            --region "${AWS_REGION}"
+
+      - name: Print ECS Failure Diagnostics
+        if: failure()
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
+          echo "::error::Deployment did not stabilize. Rollback target: ${PREV_TASK_DEF_ARN:-unknown}"
+          aws ecs describe-services \
+            --cluster "${ECS_CLUSTER}" \
+            --services "${ECS_SERVICE}" \
+            --region "${AWS_REGION}" \
+            --query 'services[0].events[:10].[createdAt,message]' \
+            --output table || true
 
       - name: Check Application Health
         run: |
-          curl --fail https://tm.awstutorpro.com/health
+          set -euo pipefail
+          test -n "${HEALTH_URL}" || { echo "ERROR: Repository variable HEALTH_URL is required." >&2; exit 1; }
+          BODY="$(curl -fsS --max-time 10 --retry 5 --retry-delay 5 "${HEALTH_URL}")"
+          echo "Health response: ${BODY}"
+          echo "${BODY}" | grep -q '"ok"'

@@ -1,0 +1,24 @@
+project     = "it-tools"
+aws_region  = "us-west-1"
+owner       = "platform-team"
+cost_center = "engineering"
+
+state_bucket_name           = "abdullahi-it-tools-009642155527-tfstate"
+state_key_prefix            = "it-tools/"
+enable_state_kms            = false
+enable_state_access_logging = false
+
+github_repository = "AbdullahiWadi2025/it-tools-ecs-deployment"
+# IMPORTANT: Verify the live JWT `sub` claim before apply!
+# If your repo emits immutable IDs (`repo:org@123/repo@456:...`), set:
+#   github_oidc_sub_format   = "custom"
+#   github_oidc_repo_subject = "repo:org@123/repo@456"
+github_oidc_sub_format     = "standard"
+github_oidc_repo_subject   = ""
+github_main_branch         = "main"
+github_environment_apply   = "production"
+github_environment_destroy = "destroy"
+
+create_oidc_provider        = true
+enable_destroy_role         = false
+create_permissions_boundary = false

@@ -1,0 +1,24 @@
+title = "it-tools-ecs-deployment gitleaks configuration"
+
+[extend]
+useDefault = true
+
+# Narrow, evidence-backed allowlists only (no blanket secret suppression):
+# 1. app/dist/ holds gitignored compiled build output where minified crypto helpers
+#    (formatKey/getRandomValues/pbkdf2Sync) trigger generic-api-key heuristics.
+# 2. app/src/tools/jwt-parser/jwt-parser.vue contains the public JWT.io sample token
+#    ({"sub":"1234567890","name":"John Doe","iat":1516239022}) as default UI input.
+[[allowlists]]
+description = "Ignore gitignored generated Vite build output"
+paths = [
+  '''^app/dist/''',
+]
+
+[[allowlists]]
+description = "Allow exact public JWT.io documentation sample token in jwt-parser UI"
+paths = [
+  '''^app/src/tools/jwt-parser/jwt-parser\.vue$''',
+]
+regexes = [
+  '''eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ\.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c''',
+]
