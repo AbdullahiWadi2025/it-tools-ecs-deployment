@@ -14,7 +14,7 @@
 After Phase 4 **S0–S2** remediation and local verification, this repository is suitable as a **single-environment dev / learning / reference baseline** for containerized deployment on AWS ECS Fargate. It is **not** yet ready to hand off to paying clients for production workloads without completing **Phase 4 S3+ infrastructure/security hardening** and the **Client Onboarding Gate** checklist below.
 
 ### Blocking Gaps Before Client Production Handoff
-1. **Hardcoded client/author identity & single-env naming:** AWS account ID, GitHub repo/org IDs, S3 state bucket, region (`us-west-1`), AZs, domain (`tm.awstutorpro.com`), and `it-tools-*` resource names are hardcoded across Terraform, workflows, and docs — preventing repeatable multi-client deployment.
+1. **Hardcoded client/author identity & single-env naming:** AWS account ID, GitHub repo/org IDs, S3 state bucket, region (`us-west-1`), AZs, domain (`<LEGACY_DOMAIN>`), and `it-tools-*` resource names are hardcoded across Terraform, workflows, and docs — preventing repeatable multi-client deployment.
 2. **Missing IAM least-privilege & bootstrap IaC (deferred to S3):** All 4 deployment/infra GitHub Actions workflows share one `vars.AWS_ROLE_ARN`. The IAM permissions policy attached to that role and the S3 state bucket are **not** managed in Terraform, and the OIDC `sub` claim format in `docs/github-oidc-trust-policy.json:13` requires verification.
 3. **Reliability & rollback gaps (deferred to S3):** Single ECS task (`desired_count = 1`), single NAT Gateway in `us-west-1a` serving `us-west-1c` (AZ SPOF), mutable `:latest` ECR repository setting, no `deployment_circuit_breaker` with rollback, no auto-scaling, and no CloudWatch alarms/SNS alerting.
 4. **Workload-vs-architecture mismatch for pure static SPAs:** For a 100% static Vue 3 + Vite 4 SPA (`app/`), ECS Fargate + ALB + NAT Gateway costs **~$76–80/mo (dev 256/512)** or **~$156–181/mo (HA prod)** in `us-west-1` compared to **~$0–$3/mo** for private S3 + CloudFront + OAC. ECS Fargate should only be sold when client workloads require server-side compute, APIs, SSR, background workers, or runtime secrets.
@@ -24,18 +24,18 @@ After Phase 4 **S0–S2** remediation and local verification, this repository is
 
 ## 2. Live AWS Status Assessment
 
-> **STATUS: UNVERIFIED** — No live AWS credentials or Terraform state access were used during this review. It **cannot be confirmed** from the repository alone whether `https://tm.awstutorpro.com` or any AWS resources are currently running, stopped, or destroyed.
+> **STATUS: UNVERIFIED** — No live AWS credentials or Terraform state access were used during this review. It **cannot be confirmed** from the repository alone whether `https://<LEGACY_DOMAIN>` or any AWS resources are currently running, stopped, or destroyed.
 
 ### Clues Observed from Repository Records Only
 | Source | Evidence | Interpretation |
 |---|---|---|
 | Git history | Commits `e2416f0` (`"Add Terraform destroy workflow"`) and `ed97420` (`"Allow Terraform to delete nonempty ECR repository"`, `2026-08-07`) | Indicates active teardown testing occurred; `force_delete = true` was added to `infra/modules/ecr/main.tf:3` specifically so `terraform destroy` could remove a populated ECR repo. |
 | Screenshots in `docs/` | `README.md:214` lists `docs/workflow-terraform-destroy.png` alongside `docs/https.png`, `docs/health-check.png`, `docs/workflow-terraform-deploy.png` | Shows the stack was previously deployed and that a destroy workflow screenshot exists — **not** proof of current state. |
-| Backend config | `infra/provider.tf:9-14` targets `s3://abdullahi-it-tools-terraform-state/it-tools/terraform.tfstate` (`us-west-1`) | State bucket is unmanaged by this repo and may still exist (with or without active resources in state) even after `terraform destroy`. |
-| Domain & workflows | `infra/main.tf:59`, `.github/workflows/deploy.yml`, `README.md:53,69` reference `tm.awstutorpro.com` | External DNS is managed outside Terraform; stale DNS records could remain if ALB was destroyed. |
+| Backend config | `infra/provider.tf:9-14` targets `s3://<RETIRED_TF_STATE_BUCKET>/it-tools/terraform.tfstate` (`us-west-1`) | State bucket is unmanaged by this repo and may still exist (with or without active resources in state) even after `terraform destroy`. |
+| Domain & workflows | `infra/main.tf:59`, `.github/workflows/deploy.yml`, `README.md:53,69` reference `<LEGACY_DOMAIN>` | External DNS is managed outside Terraform; stale DNS records could remain if ALB was destroyed. |
 
 **Required Verification Step (Read-Only, Requires Approved AWS Credentials):**  
-Run `aws sts get-caller-identity`, inspect `s3://abdullahi-it-tools-terraform-state/it-tools/terraform.tfstate` metadata/resources (or `terraform state list`), check `elbv2 describe-load-balancers`, `ecs list-clusters`, `ec2 describe-nat-gateways`, and `ecr describe-repositories` in `us-west-1`, and verify whether `tm.awstutorpro.com` still resolves to an active ALB.
+Run `aws sts get-caller-identity`, inspect `s3://<RETIRED_TF_STATE_BUCKET>/it-tools/terraform.tfstate` metadata/resources (or `terraform state list`), check `elbv2 describe-load-balancers`, `ecs list-clusters`, `ec2 describe-nat-gateways`, and `ecr describe-repositories` in `us-west-1`, and verify whether `<LEGACY_DOMAIN>` still resolves to an active ALB.
 
 ---
 
@@ -61,13 +61,13 @@ Rating Scale: **Red** (blocker / not reusable) · **Amber** (partial / needs har
 
 | Category | Hardcoded Value | File & Line Reference |
 |---|---|---|
-| AWS Account ID | `226732418423` | `docs/github-oidc-trust-policy.json:7` |
-| GitHub Owner / Repo / IDs | `AbdullahiWadi2025@193812975/it-tools-ecs-deployment@1318631065` | `docs/github-oidc-trust-policy.json:13` |
+| AWS Account ID | `<RETIRED_AWS_ACCOUNT_ID>` | `docs/github-oidc-trust-policy.json:7` |
+| GitHub Owner / Repo / IDs | `AbdullahiWadi2025@<OWNER_ID>/it-tools-ecs-deployment@<REPO_ID>` | `docs/github-oidc-trust-policy.json:13` |
 | Git Clone URL | `https://github.com/AbdullahiWadi2025/it-tools-ecs-deployment.git` | `README.md:161` |
-| S3 State Bucket & Key | `abdullahi-it-tools-terraform-state` / `it-tools/terraform.tfstate` | `infra/provider.tf:10-11` |
+| S3 State Bucket & Key | `<RETIRED_TF_STATE_BUCKET>` / `it-tools/terraform.tfstate` | `infra/provider.tf:10-11` |
 | AWS Region | `us-west-1` | `infra/provider.tf:12`, `infra/variables.tf:4`, `infra/modules/ecs/main.tf:112` *(fixed in S1 via `var.aws_region`)* |
 | Availability Zones | `us-west-1a`, `us-west-1c` | `infra/main.tf:7-8` |
-| Custom Domain | `tm.awstutorpro.com` | `infra/main.tf:59`, `.github/workflows/deploy.yml`, `README.md:53,69` |
+| Custom Domain | `<LEGACY_DOMAIN>` | `infra/main.tf:59`, `.github/workflows/deploy.yml`, `README.md:53,69` |
 | VPC & Subnet CIDRs | `10.0.0.0/16`, `10.0.1.0/24`–`10.0.4.0/24` | `infra/main.tf:4,11-19` |
 | Resource Names (`it-tools-*`) | Cluster, service, task, SG, ALB, TG, ECR, VPC, subnets, NAT, IGW, ACM tags | `infra/main.tf`, `infra/modules/*/*.tf`, `.github/workflows/*.yml` |
 | Image Tag | `:latest` | `infra/main.tf:47`, `.github/workflows/build-push.yml` *(SHA tag added alongside `:latest` in S1)* |
