@@ -1,224 +1,152 @@
-# IT Tools Frontend Deployment on AWS ECS
+# End-to-End AWS ECS Fargate Deployment
 
-This project deploys the containerized **IT Tools** frontend application (**Vue 3 + Vite 4 + Nginx**, 86 developer utility tools, upstream **GNU GPLv3**) on AWS using Terraform, Docker, Amazon ECS Fargate, and GitHub Actions.
+A live, Terraform-managed AWS ECS Fargate deployment of a containerized web application ([IT Tools](https://github.com/CorentinTh/it-tools), Vue 3 + Vite) served over HTTPS with **passwordless GitHub Actions OIDC CI/CD**, **least-privilege IAM role separation**, **hardened non-root containers**, **CloudWatch alarms**, **AWS Budget alerts**, and **zero disruption to an existing root business website**.
 
-The infrastructure is organized into reusable Terraform modules. The application runs on Amazon ECS Fargate behind an Application Load Balancer (ALB). Docker images are stored in Amazon ECR (with `scan_on_push = true` enabled), and GitHub Actions automates CI checks, container builds, ECS deployments, and Terraform workflows using OpenID Connect (OIDC). HTTPS is provided through AWS Certificate Manager (ACM), and Amazon CloudWatch collects container logs streamed from Nginx (`/dev/stdout` and `/dev/stderr`).
-
----
-
-# Architecture Diagram
-
-<p align="center">
-  <img src="docs/architecture-diagram..png" alt="AWS Architecture Diagram" width="100%">
-</p>
-
-> **Diagram notes:** The committed image filename intentionally has a double dot (`docs/architecture-diagram..png`). The diagram depicts two ECS tasks for high availability, while the current **dev** Terraform defaults run `desired_count = 1` (`256` CPU / `512` MiB memory). See [Dev vs Production Sizing](#dev-vs-production-sizing).
-
-The architecture consists of a custom Amazon VPC in **`us-west-1`** with public and private subnets across two Availability Zones:
-
-- Users access the application using a custom domain. An external DNS provider points the domain to the Application Load Balancer.
-- The ALB terminates HTTPS using ACM (validated via `aws_acm_certificate_validation`) and forwards traffic to ECS Fargate tasks in private subnets.
-- ECS tasks pull Docker images from Amazon ECR and stream Nginx logs to Amazon CloudWatch. Outbound internet access is provided through a single NAT Gateway.
-- Terraform stores remote state in Amazon S3 with encryption enabled (`encrypt = true`) and native S3 state locking (`use_lockfile = true`, Terraform `>= 1.10.0`).
+> **Live Application:** [https://app.provisionglobal.org](https://app.provisionglobal.org) · **Health Check:** [https://app.provisionglobal.org/health](https://app.provisionglobal.org/health)
+>
+> **Region:** `us-west-1` · **IaC:** Terraform `>= 1.10.0` (AWS Provider `6.55.0`) · **CI/CD:** GitHub Actions + OIDC
 
 ---
 
-# Application Overview
+## Business Problem & Why This Project Is Not a Tutorial
 
-- **Stack:** Vue 3, Vite 4, TypeScript, Naive UI, served as static assets by Nginx (`nginx:1.28-alpine`, pinned by SHA256 digest)
-- **Catalog:** 86 browser-based developer and IT utilities (converters, generators, encoders, decoders, formatters, etc.)
-- **License:** Upstream IT-Tools is licensed under **GNU GPLv3** — see [LICENSES.md](LICENSES.md) for compliance details
-- **Container hardening:** Multi-stage build (`node:22-alpine` pinned by digest → `nginx:1.28-alpine` pinned by digest), `VITE_VERCEL_ENV=production` (excludes demo routes), root-owned read-only static assets, non-root `USER nginx`, unprivileged port `8080`, `STOPSIGNAL SIGQUIT`, `HEALTHCHECK`, root `.dockerignore`, `server_tokens off`, `gzip`, CSP/HSTS/security headers, and `Cache-Control` via `map` (so server-level headers inherit cleanly across all locations).
+Most cloud tutorials deploy a hello-world container using an admin IAM access key, `:latest` image tags, a default VPC, and no consideration for existing DNS or real cloud failures. This deployment solves a practical small-business engineering problem:
 
----
-
-# HTTPS & Health Check
-
-- **Application URL:** `https://tm.awstutorpro.com`
-- **Health Endpoint:** `https://tm.awstutorpro.com/health` (returns HTTP `200` JSON `{"status":"ok"}` with `access_log off;`)
-
-<p align="center">
-  <img src="docs/https.png" alt="HTTPS Application" width="100%">
-</p>
-
-<p align="center">
-  <img src="docs/health-check.png" alt="Health Check" width="100%">
-</p>
-
-> **Live AWS Status (Unverified without credentials):** Deployment screenshots and URLs reflect prior runs documented in git history. Current live AWS resources, ACM validation status, DNS records, IAM OIDC trust policy, and runtime endpoint health have **not** been independently verified in this environment because no AWS credentials or live API access are present.
+- **Safe coexistence with a live website:** Deployed strictly on the `app.provisionglobal.org` subdomain with a subdomain-scoped ACM certificate and explicit `CNAME` override, leaving the existing root `provisionglobal.org` site and DNS wildcard untouched.
+- **No static AWS credentials anywhere:** CI/CD authenticates via GitHub Actions OIDC with **four separated least-privilege IAM roles** pinned to immutable repository subject IDs.
+- **Real production debugging solved in code:** Resolved GitHub immutable OIDC `sub` mismatches, `-dev-` IAM scoping drift, unnecessary `ecr:GetAuthorizationToken` usage in `deploy.yml`, brand-new AWS account service-linked role requirements, and AWS Fargate's `root:root 0755` ephemeral `/tmp` volume behavior (which crashes non-root `nginx` even when local Docker tests pass).
+- **Honest engineering trade-offs:** Explicitly documents what is implemented vs. disabled in `dev`, known container/npm CVEs, GPLv3 licensing considerations, and why **S3 + CloudFront (~$0–$2/mo)** is usually cheaper than **ECS Fargate (~$73–$76/mo)** for purely static SPAs.
 
 ---
 
-# GitHub Actions Workflows
+## Architecture at a Glance
 
-All workflows pin actions to full commit SHAs, set `persist-credentials: false` on checkout, define `concurrency` groups, and enforce `timeout-minutes`.
-
-## 1. CI (`.github/workflows/ci.yml`)
-Runs on `pull_request` and `push` to `main` (no AWS credentials required):
-- **App job:** `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test:unit:run`, `pnpm build` (with `VITE_VERCEL_ENV=production`) on Node `22` / `pnpm@9.11.0`.
-- **Terraform job:** `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate` (Terraform `1.11.4`).
-
-## 2. Build and Push Docker Image (`.github/workflows/build-push.yml`)
-Runs on `push` to `main` (path-filtered) and `workflow_dispatch` (guarded to `refs/heads/main`). Authenticates via GitHub OIDC, logs into ECR, and builds/pushes **both** `:${GITHUB_SHA}` and `:latest`.
-
-<p align="center">
-  <img src="docs/workflow-build-push.png" alt="Build and Push Docker Image Workflow" width="100%">
-</p>
-
-## 3. Deploy to ECS (`.github/workflows/deploy.yml`)
-Triggers after **Build and Push Docker Image** succeeds (`head_branch == 'main'` required) or via `workflow_dispatch` on `main`. Forces a new ECS deployment, waits for service stability, and verifies `https://tm.awstutorpro.com/health` with retries and a JSON `"ok"` check.
-
-<p align="center">
-  <img src="docs/workflow-deploy-ecs.png" alt="Deploy to ECS Workflow" width="100%">
-</p>
-
-## 4. Terraform Deploy (`.github/workflows/terraform.yml`)
-- **`pull_request`:** Runs credential-free `terraform fmt -check -recursive`, `terraform init -backend=false`, and `terraform validate` (no `plan` or `apply`).
-- **`push` to `main`:** Runs `validate` followed by `terraform plan -out=tfplan` (no `apply`).
-- **`workflow_dispatch` on `main`:** Runs `validate` followed by `plan` and `apply`, gated by the **`production`** GitHub environment.
-
-<p align="center">
-  <img src="docs/workflow-terraform-deploy.png" alt="Terraform Deploy Workflow" width="100%">
-</p>
-
-## 5. Terraform Destroy (`.github/workflows/terraform-destroy.yml`)
-Manual `workflow_dispatch` only on `main`. Requires typing `DESTROY` in the `confirm` input, approval on the **`destroy`** GitHub environment, shares the `terraform-infra` concurrency group, and generates a `terraform plan -destroy -out=tfdestroy` plan before applying it.
-
-<p align="center">
-  <img src="docs/workflow-terraform-destroy.png" alt="Terraform Destroy Workflow" width="100%">
-</p>
-
----
-
-# Dev vs Production Sizing
-
-| Setting | Dev Default (`infra/modules/ecs/variables.tf`) | Recommended Production Baseline |
-| --- | --- | --- |
-| `cpu` | `256` (0.25 vCPU) | `512`–`1024` (validate under load) |
-| `memory` | `512` MiB | `1024`–`2048` MiB |
-| `desired_count` | `1` task | `>= 2` tasks across AZs |
-| `log_retention_days` | `7` days | `30`–`90+` days per compliance policy |
-| `force_delete` (ECR) | `false` | `false` |
-
-See [AWS_COST_ESTIMATE.md](AWS_COST_ESTIMATE.md) for detailed cost breakdowns.
-
----
-
-# Local Setup & Validation Commands
-
-## Docker (Local Run)
-
-```bash
-docker build -t it-tools-frontend .
-docker run --rm -p 8080:8080 it-tools-frontend
-curl -fsS http://localhost:8080/health
+```mermaid
+flowchart LR
+    U["Users (Browser)"] --> DNS["External DNS (app CNAME)"]
+    DNS --> ALB["Public ALB (HTTPS 443 / HTTP 301)"]
+    ACM["ACM Public Cert (subdomain only)"] -. "TLS 1.3" .-> ALB
+    ALB --> TG["Target Group (IP mode, :8080, /health)"]
+    TG --> ECS["ECS Fargate Service (Private Subnets, 256/512)"]
+    ECS --> INIT["tmp-init (1s, chown/chmod /tmp)"]
+    INIT --> APP["nginx 1.28-alpine (UID 101, RO rootfs, cap-drop ALL)"]
+    ECS --> CW["CloudWatch Logs & 5 Alarms"]
+    CW --> SNS["SNS Email Alerts"]
+    BUD["AWS Budgets ($90/mo alert only)"] --> SNS
+    ECR["Amazon ECR (immutable SHA tags, scan_on_push)"] --> ECS
+    S3E["S3 Gateway VPC Endpoint"] -. "Private S3 path" .-> ECS
+    GHA["GitHub Actions (OIDC, 4 roles)"] --> ECR
+    GHA --> ECS
+    GHA --> S3S["S3 Remote State (use_lockfile)"]
 ```
 
-Open `http://localhost:8080` in your browser.
+---
 
-## Local Validation Commands
+## Implemented vs. Optional / Future Features
+
+| Capability | Status in Live `dev` | Notes |
+| --- | --- | --- |
+| Modular Terraform (`vpc`, `ecr`, `acm`, `alb`, `ecs`, `observability`, `bootstrap`) | **Implemented** | Deployed via S3 backend + native `use_lockfile = true` |
+| GitHub Actions OIDC with 4 least-privilege roles (`tf-plan`, `tf-apply`, `ecr-push`, `ecs-deploy`) | **Implemented** | Immutable GitHub subject IDs enforced; zero static keys |
+| Subdomain-only ACM HTTPS (`ELBSecurityPolicy-TLS13-1-2-2021-06`) & HTTP→HTTPS `301` | **Implemented** | Root `provisionglobal.org` DNS verified untouched |
+| ECR immutable image tags + `scan_on_push = true` + lifecycle policy (keep 15, expire untagged 7d) | **Implemented** | `build-push.yml` pushes `${GITHUB_SHA}` only |
+| Hardened container (`USER 101:101`, `readonlyRootFilesystem = true`, `cap-drop ALL`, `tmp-init`) | **Implemented** | `tmp-init` uses default Fargate caps for ~1s then exits |
+| Deployment circuit breaker with auto-rollback & `ignore_changes = [task_definition, desired_count]` | **Implemented** | Verified when initial `/tmp` failure rolled back cleanly |
+| CloudWatch Logs (7d) + 5 metric alarms + SNS email alerts + $90/mo AWS Budget alert | **Implemented** | Budget is **alert-only**, not a spending cap |
+| S3 Gateway VPC Endpoint | **Implemented** | Free gateway endpoint for private-subnet S3 access |
+| Multi-AZ HA (`nat_gateway_count = 2`, `desired_count >= 2`, autoscaling) | **Coded, disabled in `dev`** | Configured for `prod` via `infra/envs/prod.tfvars.example` |
+| AWS WAFv2, ALB access logs, deletion protection, VPC Flow Logs, CMK KMS, Container Insights | **Coded, disabled in `dev`** | Off in `dev` to minimize cost; enabled in `prod` example |
+| Optional S3 + CloudFront static hosting module | **Coded, not deployed** | `infra/modules/static_spa/` & `infra/examples/static-spa/` |
+| Automated security gates (`trivy`, `checkov`, `tflint`, `hadolint`, `gitleaks`, `actionlint`) in `ci.yml` | **Future improvement** | Run locally during prep; not yet wired into `ci.yml` |
+| Upstream npm dependency & Alpine base image CVE remediation | **Future improvement** | See [DEPENDENCY_CVE_REPORT.md](DEPENDENCY_CVE_REPORT.md) |
+| Remote S3 backend for `infra/bootstrap/` state | **Future improvement** | Bootstrap state currently stored locally on operator Mac |
+
+---
+
+## Verified Live Checks
+
+| Check | Verified Result |
+| --- | --- |
+| `GET https://app.provisionglobal.org/` | `HTTP/2 200`, valid ACM TLS (`ssl_verify_result=0`), security headers set, `server: nginx` |
+| `GET https://app.provisionglobal.org/health` | `HTTP/2 200`, `{"status":"ok"}` |
+| `GET https://app.provisionglobal.org/assets/missing.js` | `HTTP 404` (proper missing-asset status, not SPA fallback HTML) |
+| `GET http://app.provisionglobal.org/` | `301` redirect to `https://app.provisionglobal.org:443/` |
+| Root `provisionglobal.org` | Original `A` record unchanged; responds `HTTP 302`, valid TLS |
+
+---
+
+## Technologies Used & Why
+
+| Layer | Technology | Why It Was Chosen |
+| --- | --- | --- |
+| Application | Vue 3, Vite 4, TypeScript, Naive UI (`app/`, GNU GPLv3) | Real-world client-side developer utility SPA with unit tests, lint, and typecheck |
+| Runtime | `nginx:1.28-alpine` (digest-pinned, multi-stage Docker build) | Small attack surface, fast cold starts, full header & SPA routing control |
+| Compute | Amazon ECS Fargate (`256` CPU / `512` MiB in `dev`) | Serverless containers — no EC2 OS patching or cluster node management |
+| Networking & TLS | Amazon VPC, 2-AZ subnets, NAT GW, S3 Gateway Endpoint, ALB, ACM | Private task isolation, free managed TLS renewal, strict SG-to-SG ingress |
+| Registry | Amazon ECR | Private registry with immutable SHA tags, basic push scanning, lifecycle expiry |
+| IaC | Terraform (`>= 1.10.0`) + AWS Provider `6.55.0` | Modular, reviewable infrastructure with S3 remote state & native locking |
+| CI/CD & Identity | GitHub Actions + OIDC (`aws-actions/configure-aws-credentials`) | Automated build, plan, deploy, and teardown with zero long-lived AWS keys |
+| Observability & Cost | CloudWatch Logs/Alarms, SNS, AWS Budgets | Fast failure triage, 5xx/unhealthy/resource alerts, proactive billing warnings |
+
+---
+
+## Documentation Index
+
+### Core Project Documentation
+- **[Architecture Documentation](docs/ARCHITECTURE.md)** — Full AWS diagram, request flow, VPC/SG/ECR/IAM/ACM/CloudWatch design, implemented vs. future matrix
+- **[Infrastructure as Code & CI/CD Pipeline](docs/TERRAFORM_AND_CICD.md)** — Terraform modules, state & locking, all 5 GitHub Actions workflows, OIDC flow, real bug fixes
+- **[Security, Cost & Reliability](docs/SECURITY_COST_AND_RELIABILITY.md)** — Least-privilege IAM, container/network security, known CVEs, verified `us-west-1` monthly costs, HA gaps, ECS vs. S3+CloudFront
+- **[Operations Runbook](docs/OPERATIONS_RUNBOOK.md)** — Verified commands for health checks, logs, failed deploy triage, rollback, and safe dev teardown
+- **[Provision Global Case Study](docs/PROVISION_GLOBAL_CASE_STUDY.md)** — Client-facing case study for small-business AWS migrations
+- **[Portfolio & Interview Guide](docs/PORTFOLIO_AND_INTERVIEW_GUIDE.md)** — Resume bullets, LinkedIn posts, STAR story, 15 deep technical Q&As, honest senior critique & top 5 next improvements
+
+### Existing Governance, Licensing & Cost Reports
+- [AWS_COST_ESTIMATE.md](AWS_COST_ESTIMATE.md) · [DEPENDENCY_CVE_REPORT.md](DEPENDENCY_CVE_REPORT.md) · [LICENSES.md](LICENSES.md) · [LICENSING_REPORT.md](LICENSING_REPORT.md)
+- [CLIENT_STARTER_KIT_READINESS.md](CLIENT_STARTER_KIT_READINESS.md) · [COMMERCIAL_STARTER_KIT_PLAN.md](COMMERCIAL_STARTER_KIT_PLAN.md)
+- [docs/DEPLOYMENT_APPROVAL_GATES.md](docs/DEPLOYMENT_APPROVAL_GATES.md) · [docs/LIVE_AWS_VERIFICATION_CHECKLIST.md](docs/LIVE_AWS_VERIFICATION_CHECKLIST.md) · [docs/GITHUB_SETUP_AND_PUSH_GUIDE.md](docs/GITHUB_SETUP_AND_PUSH_GUIDE.md)
+
+---
+
+## Quick Local Validation (No AWS Credentials Needed)
 
 ```bash
-# Terraform (no AWS credentials or remote backend required)
+# Container build & local read-only run
+docker build -t it-tools-frontend .
+docker run --rm -p 8080:8080 --read-only --tmpfs /tmp:rw,mode=1777 it-tools-frontend
+curl -fsS http://localhost:8080/health
+
+# Terraform format & offline validation
 terraform fmt -check -recursive infra/
-terraform -chdir=infra init -backend=false
+terraform -chdir=infra init -backend=false -lockfile=readonly
 terraform -chdir=infra validate
 
-# Static analysis & security checks (when installed)
-tflint --recursive --chdir=infra
-actionlint
-hadolint Dockerfile
-trivy config infra/
-checkov -d infra/
-
-# Frontend checks
+# Frontend quality checks
 pnpm --dir app install --frozen-lockfile
 pnpm --dir app lint
 pnpm --dir app typecheck
 pnpm --dir app test:unit:run
-VITE_VERCEL_ENV=production pnpm --dir app build
 ```
 
 ---
 
-# Project Structure
+## Repository Layout
 
 ```text
 it-tools-ecs-deployment/
-├── .github/workflows/
-│   ├── ci.yml
-│   ├── build-push.yml
-│   ├── deploy.yml
-│   ├── terraform.yml
-│   └── terraform-destroy.yml
-├── app/                              # Upstream IT-Tools (Vue 3 + Vite 4, GNU GPLv3)
-├── docs/
-│   ├── architecture-diagram..png     # Double-dot filename in git history
-│   ├── github-oidc-trust-policy.json
-│   ├── health-check.png
-│   ├── https.png
-│   ├── workflow-build-push.png
-│   ├── workflow-deploy-ecs.png
-│   ├── workflow-terraform-deploy.png
-│   └── workflow-terraform-destroy.png
+├── .github/workflows/          # ci, build-push, deploy, terraform, terraform-destroy
+├── app/                        # Upstream IT Tools SPA (Vue 3 + Vite 4, GNU GPLv3)
+├── docs/                       # Architecture, CI/CD, security/cost, runbook, case study, interview kit
 ├── infra/
-│   ├── main.tf
-│   ├── outputs.tf
-│   ├── provider.tf                   # Includes S3 backend block (no separate backend.tf)
-│   ├── variables.tf
-│   ├── .terraform.lock.hcl
-│   └── modules/
-│       ├── acm/                      # Certificate + aws_acm_certificate_validation
-│       ├── alb/                      # Public ALB, TLS 1.3 HTTPS, HTTP->HTTPS 301
-│       ├── ecr/                      # scan_on_push = true, force_delete var (default false)
-│       ├── ecs/                      # Fargate cluster/task/service, parameterized region/sizing
-│       └── vpc/                      # 2-AZ public/private VPC, 1 NAT GW in us-west-1
-├── .dockerignore
-├── .gitignore
-├── Dockerfile
-├── nginx.conf
-├── AWS_COST_ESTIMATE.md
-├── CLIENT_STARTER_KIT_READINESS.md
-├── COMMERCIAL_STARTER_KIT_PLAN.md
-├── LICENSES.md
-└── README.md
+│   ├── bootstrap/              # One-time S3 state bucket, GitHub OIDC provider, 4 IAM roles
+│   ├── envs/                   # dev & prod tfvars examples (real *.tfvars are gitignored)
+│   ├── examples/static-spa/    # Optional undeployed S3 + CloudFront alternative example
+│   ├── modules/                # acm, alb, ecr, ecs, observability, static_spa, vpc
+│   ├── main.tf, outputs.tf, provider.tf, variables.tf
+│   └── tests/contract.tftest.hcl
+├── Dockerfile                  # Multi-stage build, digest-pinned nginx:1.28-alpine, USER 101:101
+└── nginx.conf                  # Port 8080, stdout/stderr logs, security headers, /health, /assets/ 404
 ```
 
----
+## Licensing Note
 
-# Security
-
-- GitHub Actions authenticates to AWS via **OpenID Connect (OIDC)** — no long-lived AWS access keys are stored in GitHub.
-- All GitHub Actions are pinned to full commit SHAs with `persist-credentials: false`, least-privilege `permissions`, `concurrency` groups, and `timeout-minutes`.
-- Terraform state is stored remotely in Amazon S3 with `encrypt = true` and native S3 locking (`use_lockfile = true`).
-- Amazon ECR has **`scan_on_push = true`** enabled (`infra/modules/ecr/main.tf`).
-- HTTPS is terminated at the ALB using ACM with TLS 1.3 (`ELBSecurityPolicy-TLS13-1-2-2021-06`) and HTTP→HTTPS 301 redirect.
-- ECS tasks run in private subnets behind security groups restricting ingress to the ALB security group on port `8080`.
-- Container runs as non-root `USER nginx` with root-owned read-only static assets, `server_tokens off`, and strict HTTP security headers.
-
----
-
-# Deferred Items (S3 Scope)
-
-The following production hardening items are intentionally **deferred** from the current phase and remain documented for future work:
-
-- Terraform-managed IAM / OIDC bootstrap stack
-- Terraform-managed S3 remote state bucket resource (versioning/KMS/public access block)
-- AWS Budgets and cost anomaly alerts
-- VPC Interface/Gateway endpoints (ECR, Logs, S3) to reduce NAT Gateway data transfer
-- CloudWatch alarms, metric filters, dashboards, and SNS notification stacks
-- AWS WAF on the ALB
-- ALB access-log S3 bucket and logging configuration
-- ECS `readonlyRootFilesystem = true` with `/tmp` ephemeral volume mount
-- ECR image lifecycle policies and immutable tag enforcement (`IMMUTABLE`)
-- Region migration evaluation (current deployment remains in **`us-west-1`**)
-- Blue/green deployments and multi-environment workspaces/overlays
-
----
-
-# Project Documentation
-
-- [LICENSES.md](LICENSES.md) — Open-source licensing and GNU GPLv3 considerations
-- [AWS_COST_ESTIMATE.md](AWS_COST_ESTIMATE.md) — Estimated AWS costs across dev and production profiles
-- [CLIENT_STARTER_KIT_READINESS.md](CLIENT_STARTER_KIT_READINESS.md) — Starter-kit readiness assessment
-- [COMMERCIAL_STARTER_KIT_PLAN.md](COMMERCIAL_STARTER_KIT_PLAN.md) — Commercialization and packaging roadmap
+The `app/` directory is derived from [`CorentinTh/it-tools`](https://github.com/CorentinTh/it-tools) and is governed by **GNU GPLv3** (`app/LICENSE`). No root `LICENSE` file has been activated yet while legal scope review for the infrastructure wrapper files remains pending; see [LICENSES.md](LICENSES.md) and `docs/licensing-drafts/`.
