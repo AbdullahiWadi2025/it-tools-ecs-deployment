@@ -102,9 +102,10 @@ resource "aws_ecs_task_definition" "frontend" {
 
   container_definitions = jsonencode([
     {
-      # Fargate creates empty ephemeral volumes owned by root:root (0755).
-      # Reusing the pinned app image avoids an extra pull while keeping the
-      # main container non-root, read-only, and with ALL capabilities dropped.
+      # Fargate creates empty ephemeral volumes owned by root:root (0755) and only
+      # permits SYS_PTRACE in capabilities.add, so tmp-init omits capabilities.drop
+      # to run chown/chmod then exits. The main frontend container stays non-root,
+      # read-only, and drops ALL capabilities.
       name                   = "tmp-init"
       image                  = var.container_image
       essential              = false
@@ -112,13 +113,6 @@ resource "aws_ecs_task_definition" "frontend" {
       readonlyRootFilesystem = true
       entryPoint             = ["sh", "-c"]
       command                = ["chown ${var.container_user} /tmp && chmod 0700 /tmp"]
-
-      linuxParameters = {
-        capabilities = {
-          drop = ["ALL"]
-          add  = ["CHOWN", "FOWNER"]
-        }
-      }
 
       mountPoints = [
         {
